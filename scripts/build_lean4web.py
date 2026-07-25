@@ -13,6 +13,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "FiniteSimpleGroups" / "Sporadic"
 OUT = REPO / "FiniteSimpleGroupsLean4Web"
+J1_GRAPH_SHARD_PATHS = sorted(
+    (SRC / "J1" / "Certificates" / "GraphShards").glob("Shard*.lean"),
+    key=lambda path: int(path.stem[5:]),
+)
+J1_GRAPH_SHARDS = [
+    str(path.relative_to(SRC)) for path in J1_GRAPH_SHARD_PATHS
+]
 
 M22_MODULES = [
     "M22/Basic.lean",
@@ -49,6 +56,70 @@ M23_MODULES = [
     "M23/PointStabilizer22.lean",
     "M23/Simplicity.lean",
     "M23/Statement.lean",
+]
+
+HS_MODULES = [
+    "HS/Basic.lean",
+    "HS/Permutations.lean",
+    "HS/GeneratedSubgroup.lean",
+    "HS/Certificates/Words.lean",
+    "HS/Certificates/Graph.lean",
+    "HS/Certificates/StabilizerChain.lean",
+    "HS/Certificates/ChainOrbits.lean",
+    "HS/Certificates/FinalStabilizer.lean",
+    "HS/Cardinality.lean",
+    "HS/BlockPermHom.lean",
+    "HS/PointStabilizer.lean",
+    "HS/Simplicity.lean",
+    "HS/Statement.lean",
+]
+
+J2_MODULES = [
+    "HS/Basic.lean",
+    "J2/U33/Basic.lean",
+    "J2/U33/Words.lean",
+    "J2/U33/Transitivity.lean",
+    "J2/U33/Transvections.lean",
+    "J2/U33/Cardinality.lean",
+    "J2/U33/Simplicity.lean",
+    "J2/Permutations.lean",
+    "J2/GeneratedSubgroup.lean",
+    "J2/Certificates/Words.lean",
+    "J2/Certificates/Graph.lean",
+    "J2/Certificates/StabilizerChain.lean",
+    "J2/Certificates/ChainOrbits.lean",
+    "J2/Certificates/FinalStabilizer.lean",
+    "J2/Cardinality.lean",
+    "J2/Certificates/Families.lean",
+    "J2/FamilyHom.lean",
+    "J2/PointStabilizer.lean",
+    "J2/Simplicity.lean",
+    "J2/Statement.lean",
+]
+
+J1_MODULES = [
+    "J1/Basic.lean",
+    "J1/L211/Basic.lean",
+    "J1/L211/Words.lean",
+    "J1/L211/Transitivity.lean",
+    "J1/L211/Unipotents.lean",
+    "J1/L211/Cardinality.lean",
+    "J1/L211/Simplicity.lean",
+    "J1/Permutations.lean",
+    "J1/GeneratedSubgroup.lean",
+    "J1/Certificates/Words.lean",
+    "J1/Certificates/GraphData.lean",
+    *J1_GRAPH_SHARDS,
+    "J1/Certificates/Graph.lean",
+    "J1/Certificates/StabilizerChain.lean",
+    "J1/Certificates/ChainOrbits.lean",
+    "J1/Certificates/FinalStabilizer.lean",
+    "J1/Certificates/Families.lean",
+    "J1/FamilyHom.lean",
+    "J1/Cardinality.lean",
+    "J1/PointStabilizer.lean",
+    "J1/Simplicity.lean",
+    "J1/Statement.lean",
 ]
 
 M24_MODULES = [
@@ -133,6 +204,41 @@ IsSimpleGroup M24.""",
          "Sporadic.card_M23", "Sporadic.simple_M23",
          "Sporadic.card_M24", "Sporadic.simple_M24"],
         "M24Lean4Web.lean")
+    assemble(
+        M22_MODULES + HS_MODULES,
+        """HS (Higman-Sims) proof.
+
+It contains the full M22 layer it depends on (including the PSL(3,4)
+simplicity proof), the Higman-Sims graph construction, |HS| = 44352000,
+and IsSimpleGroup HS.""",
+        ["Sporadic.card_M22", "Sporadic.simple_M22",
+         "Sporadic.card_HS", "Sporadic.simple_HS"],
+        "HSLean4Web.lean")
+    assemble(
+        J2_MODULES,
+        """J2 (Hall-Janko) proof.
+
+It is self-contained (J2 does not depend on the Mathieu layers): the
+PSU(3,3) layer with its Iwasawa-style simplicity proof, the Hall-Janko
+graph construction, |J2| = 604800, |U3(3)| = 6048, IsSimpleGroup U33,
+and IsSimpleGroup J2.""",
+        ["Sporadic.card_U33", "Sporadic.simple_U33",
+         "Sporadic.card_J2", "Sporadic.simple_J2"],
+        "J2Lean4Web.lean")
+    if not all((SRC / m).exists() for m in J1_MODULES):
+        print("skipping J1Lean4Web.lean (J1 sources incomplete)")
+        return
+    assemble(
+        J1_MODULES,
+        """J1 (Janko) proof.
+
+It is self-contained (J1 does not depend on the Mathieu layers): the
+PSL(2,11) layer with its Iwasawa-style simplicity proof, the Livingstone
+graph construction, |J1| = 175560, |L2(11)| = 660, IsSimpleGroup L211,
+and IsSimpleGroup J1.""",
+        ["Sporadic.card_L211", "Sporadic.simple_L211",
+         "Sporadic.card_J1", "Sporadic.simple_J1"],
+        "J1Lean4Web.lean")
 
 
 if __name__ == "__main__":

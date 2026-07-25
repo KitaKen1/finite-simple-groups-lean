@@ -2,21 +2,27 @@
 Copyright (c) 2026 Kenta.
 Authors: Kenta
 AI usage: M11 with OpenAI Codex (GPT-5.5, xhigh reasoning)
-and ChatGPT 5.5 Pro; M12, M22, M23, M24, and PSL(3,4) with
-Claude Code (Fable 5, 1M context, high reasoning).
+and ChatGPT 5.5 Pro; M12, M22, M23, M24, HS, J2, J1, PSL(3,4), PSU(3,3),
+and PSL(2,11) with Claude Code (Fable 5, 1M context, high reasoning).
 -/
 import FiniteSimpleGroups.Sporadic.M11
 import FiniteSimpleGroups.Sporadic.M12
 import FiniteSimpleGroups.Sporadic.M22
 import FiniteSimpleGroups.Sporadic.M23
 import FiniteSimpleGroups.Sporadic.M24
+import FiniteSimpleGroups.Sporadic.HS
+import FiniteSimpleGroups.Sporadic.J2
+import FiniteSimpleGroups.Sporadic.J1
 
 /-!
 # Finite simple groups
 
 This library collects Lean/mathlib formalizations of concrete finite simple
-groups.  The completed entries are Mathieu's sporadic groups `M11`, `M12`,
-`M22`, `M23`, and `M24` (each with its order and simplicity), together with
-the certificate-driven copy of `PSL(3,4)` used as the point stabilizer of
-`M22`.
+groups.  It includes Mathieu's sporadic groups `M11`, `M12`, `M22`, `M23`,
+`M24`, the Higman-Sims group `HS`, and the Janko groups `J2` and `J1`
+(each with order and simplicity statements), together with the
+certificate-driven copies of `PSL(3,4)`, `PSU(3,3)`, and `PSL(2,11)` used
+as the point stabilizers of `M22`, `J2`, and `J1`.  The refactored J1
+sources are awaiting the full clean sequential verification recorded in
+`FiniteSimpleGroups/Sporadic/J1/README.md`.
 -/
