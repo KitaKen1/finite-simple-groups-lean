@@ -32,6 +32,7 @@ recorded.
 | Sporadic groups | `J2` | `Sporadic.card_J2` (= 604800), `Sporadic.simple_J2` |
 | Sporadic groups | `J1` | current-workspace sequential driver and axiom audit passed 2026-07-25; clean-from-empty run not yet recorded (`scripts/check_j1.sh`) |
 | Sporadic groups | `McL` | `Sporadic.simple_McL`, order `898128000` (`Sporadic.card_McL`); fully verified 2026-07-26 via `scripts/check_mcl.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
+| Sporadic groups | `Co3` | `Sporadic.simple_Co3`, order `495766656000` (`Sporadic.card_Co3`); fully verified 2026-07-27 via `scripts/check_co3.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Groups of Lie type | `PSU(4,3)` | `Sporadic.simple_U43`, order `3265920` (`Sporadic.card_U43`); fully verified 2026-07-26 (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 
 ```lean
@@ -154,6 +155,14 @@ library is self-contained.
   the outer completions have order 4 and act oddly on the 15400 edges —
   kernel-checked moved-edge counts and the cycle-type formula for
   `σ⁴ = 1` exclude them.
+  The `Co3` chain runs over the two-graph of the McLaughlin graph on
+  276 points: two-graph preservation collapses to a single
+  descendant-graph certificate per generator through an XOR
+  reconstruction identity (no triple enumeration), five of the six
+  order-3 generators are `extendDomain` lifts of the verified McL
+  generators, and the four-element final stabilizer realizes both
+  outer completions of the McLaughlin graph inside `Co3` — the
+  membership certificate is a kernel-checked 1027-letter word.
 * **Simplicity** of `M11` is by a conjugacy-class counting certificate.
   `M12`, `M22`, `M23`, `M24`, `HS`, `J2`, and `J1` use the classical
   point-stabilizer route: the stabilizer of a point is identified with the

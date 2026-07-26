@@ -146,6 +146,33 @@ M24_MODULES = [
 ]
 
 
+def chunk_list(*parts):
+    paths = sorted(
+        (SRC.joinpath(*parts)).glob("Chunk*.lean"),
+        key=lambda path: int(path.stem[5:]),
+    )
+    return [str(path.relative_to(SRC)) for path in paths]
+
+
+def co3_modules():
+    return [
+        "Co3/Permutations.lean",
+        "Co3/DescData.lean",
+        *shard_list("Co3", "DescShards"),
+        "Co3/GraphPres.lean",
+        "Co3/GeneratedSubgroup.lean",
+        "Co3/Words.lean",
+        *chunk_list("Co3", "TailChunks"),
+        "Co3/TailCert.lean",
+        "Co3/Residual.lean",
+        "Co3/Restrict.lean",
+        "Co3/ChainOrbits.lean",
+        "Co3/Cardinality.lean",
+        "Co3/Simplicity.lean",
+        "Co3/Statement.lean",
+    ]
+
+
 def mcl_modules():
     return [
         "McL/U43/Basic.lean",
@@ -312,6 +339,22 @@ IsSimpleGroup McL.""",
         ["Sporadic.card_U43", "Sporadic.simple_U43",
          "Sporadic.card_McL", "Sporadic.simple_McL"],
         "McLLean4Web.lean")
+    co3 = mcl + co3_modules()
+    if not all((SRC / m).exists() for m in co3):
+        print("skipping Co3Lean4Web.lean (Co3 sources incomplete)")
+        return
+    assemble(
+        co3,
+        """Co3 (third Conway group) proof.
+
+It contains the full McL and PSU(4,3) layers it depends on, the
+two-graph construction over the McLaughlin graph on 276 points, the
+descendant-graph certificates, the 1027-letter outer-completion word,
+|Co3| = 495766656000, and IsSimpleGroup Co3.""",
+        ["Sporadic.card_U43", "Sporadic.simple_U43",
+         "Sporadic.card_McL", "Sporadic.simple_McL",
+         "Sporadic.card_Co3", "Sporadic.simple_Co3"],
+        "Co3Lean4Web.lean")
 
 
 if __name__ == "__main__":

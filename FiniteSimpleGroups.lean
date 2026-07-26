@@ -15,6 +15,7 @@ import FiniteSimpleGroups.Sporadic.HS
 import FiniteSimpleGroups.Sporadic.J2
 import FiniteSimpleGroups.Sporadic.J1
 import FiniteSimpleGroups.Sporadic.McL
+import FiniteSimpleGroups.Sporadic.Co3
 
 /-!
 # Finite simple groups
