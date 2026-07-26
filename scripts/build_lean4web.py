@@ -21,6 +21,14 @@ J1_GRAPH_SHARDS = [
     str(path.relative_to(SRC)) for path in J1_GRAPH_SHARD_PATHS
 ]
 
+
+def shard_list(*parts):
+    paths = sorted(
+        (SRC.joinpath(*parts)).glob("Shard*.lean"),
+        key=lambda path: int(path.stem[5:]),
+    )
+    return [str(path.relative_to(SRC)) for path in paths]
+
 M22_MODULES = [
     "M22/Basic.lean",
     "M22/Permutations.lean",
@@ -138,6 +146,54 @@ M24_MODULES = [
 ]
 
 
+def mcl_modules():
+    return [
+        "McL/U43/Basic.lean",
+        "McL/U43/Words.lean",
+        "McL/U43/GQData.lean",
+        *shard_list("McL", "U43", "GQShards"),
+        "McL/U43/GQGraph.lean",
+        "McL/U43/Transitivity.lean",
+        "McL/U43/TransvData.lean",
+        "McL/U43/TransvDataI.lean",
+        "McL/U43/TransvDataB.lean",
+        "McL/U43/TransvTables.lean",
+        "McL/U43/TransvCertsA.lean",
+        "McL/U43/TransvCertsB.lean",
+        *shard_list("McL", "U43", "TransvShards"),
+        "McL/U43/TransvAssembly.lean",
+        "McL/U43/Cardinality.lean",
+        "McL/U43/Simplicity.lean",
+        "McL/Permutations.lean",
+        "McL/GeneratedSubgroup.lean",
+        "McL/Certificates/Words.lean",
+        "McL/Certificates/Families.lean",
+        *shard_list("McL", "Certificates", "FamilyIdxShards"),
+        "McL/Certificates/FamilyIdx.lean",
+        "McL/Certificates/GraphRows.lean",
+        "McL/Certificates/GraphNodupA.lean",
+        "McL/Certificates/GraphNodupB.lean",
+        "McL/Certificates/GraphData.lean",
+        *shard_list("McL", "Certificates", "GraphShards"),
+        "McL/Certificates/Graph.lean",
+        "McL/Certificates/StabilizerChain.lean",
+        "McL/Certificates/ChainOrbits.lean",
+        "McL/Certificates/EdgeParityData.lean",
+        *shard_list("McL", "Certificates", "EdgeShards"),
+        "McL/Certificates/EdgeCounts.lean",
+        "McL/Certificates/SignPowFour.lean",
+        "McL/Certificates/EdgeAction.lean",
+        "McL/Certificates/FinalStabilizer.lean",
+        "McL/FamilyHomDefs.lean",
+        *shard_list("McL", "FamilyHomShards"),
+        "McL/FamilyHom.lean",
+        "McL/Cardinality.lean",
+        "McL/PointStabilizer.lean",
+        "McL/Simplicity.lean",
+        "McL/Statement.lean",
+    ]
+
+
 def strip_module(path):
     """Return (mathlib_imports, body) of a library file."""
     text = (SRC / path).read_text()
@@ -239,6 +295,23 @@ and IsSimpleGroup J1.""",
         ["Sporadic.card_L211", "Sporadic.simple_L211",
          "Sporadic.card_J1", "Sporadic.simple_J1"],
         "J1Lean4Web.lean")
+    mcl = mcl_modules()
+    if not all((SRC / m).exists() for m in mcl):
+        print("skipping McLLean4Web.lean (McL sources incomplete)")
+        return
+    assemble(
+        mcl,
+        """McL (McLaughlin) proof.
+
+It is self-contained (McL does not depend on the Mathieu layers): the
+PSU(4,3) layer with its rank-3 Iwasawa-style simplicity proof, the
+McLaughlin graph construction on 112 lines + 162 hemisystems + *, the
+edge-parity certificate that cuts Aut = McL:2 down to McL,
+|McL| = 898128000, |U4(3)| = 3265920, IsSimpleGroup U43, and
+IsSimpleGroup McL.""",
+        ["Sporadic.card_U43", "Sporadic.simple_U43",
+         "Sporadic.card_McL", "Sporadic.simple_McL"],
+        "McLLean4Web.lean")
 
 
 if __name__ == "__main__":
