@@ -265,6 +265,71 @@ and `Quot.sound` may appear.
     print("wrote", OUT / outname)
 
 
+def g24_modules():
+    ghat_shards = sorted(
+        (SRC / "G24" / "GhatPres").glob("Shard*.lean"),
+        key=lambda path: int(path.stem[5:]),
+    )
+    graph_shards = sorted(
+        (SRC / "G24" / "GraphShards").glob("Shard*.lean"),
+        key=lambda path: int(path.stem[5:]),
+    )
+    return [
+        "McL/Certificates/SignPowFour.lean",
+        "G24/Permutations.lean",
+        "G24/GraphRows.lean",
+        "G24/GraphNodupA.lean",
+        "G24/GraphNodupB.lean",
+        "G24/GraphData.lean",
+        *[str(s.relative_to(SRC)) for s in graph_shards],
+        "G24/Graph.lean",
+        "G24/Words.lean",
+        "G24/ChainWords.lean",
+        "G24/Residual.lean",
+        "G24/GeneratedSubgroup.lean",
+        "G24/Pins.lean",
+        "G24/Bridge.lean",
+        "G24/FamData.lean",
+        "G24/FamOrder.lean",
+        "G24/GhatData.lean",
+        "G24/FamTabsA.lean",
+        "G24/FamTabsB.lean",
+        "G24/FamTabsC.lean",
+        "G24/FamTabsD.lean",
+        "G24/FamTabsE.lean",
+        "G24/FamPerms.lean",
+        "G24/FamMapsCore.lean",
+        "G24/FamMapsA.lean",
+        "G24/FamMapsB.lean",
+        "G24/FamMapsC.lean",
+        "G24/FamMapsD.lean",
+        "G24/FamMapsE.lean",
+        "G24/DWord.lean",
+        "G24/FamLinked.lean",
+        "G24/HJGraph.lean",
+        "G24/HJPins.lean",
+        "G24/HJTailPerms.lean",
+        "G24/HJTail0.lean",
+        "G24/HJTail1.lean",
+        "G24/HJTail2.lean",
+        "G24/HJTail3.lean",
+        "G24/HJTail4.lean",
+        "G24/HJTail5.lean",
+        "G24/HJTail6.lean",
+        "G24/HJTail7.lean",
+        "G24/HJDead.lean",
+        "G24/HJAssembly.lean",
+        *[str(s.relative_to(SRC)) for s in ghat_shards],
+        "G24/OmegaData.lean",
+        "G24/ChainWords315.lean",
+        "G24/AutHJ.lean",
+        "G24/StabDescent.lean",
+        "G24/Cardinality.lean",
+        "G24/Simplicity.lean",
+        "G24/Statement.lean",
+    ]
+
+
 def main():
     assemble(
         M22_MODULES + M23_MODULES,
@@ -355,6 +420,25 @@ descendant-graph certificates, the 1027-letter outer-completion word,
          "Sporadic.card_McL", "Sporadic.simple_McL",
          "Sporadic.card_Co3", "Sporadic.simple_Co3"],
         "Co3Lean4Web.lean")
+    g24 = g24_modules()
+    if not all((SRC / m).exists() for m in g24):
+        print("skipping G24Lean4Web.lean (G24 sources incomplete)")
+        return
+    assemble(
+        J2_MODULES + g24,
+        """G2(4) (exceptional group of Lie type) proof.
+
+It contains the full J2 and PSU(3,3) layers it depends on, the
+416-point rank-3 graph construction, the 1365 long-root subgroup
+family with its bitmask membership certificates and sign separation
+(the fourth parity mechanism of the project: the outer field
+automorphism acts oddly on the family), the Hall-Janko descent
+bounding the point stabilizer, |G2(4)| = 251596800, and
+IsSimpleGroup G2(4).""",
+        ["Sporadic.card_U33", "Sporadic.simple_U33",
+         "Sporadic.card_J2", "Sporadic.simple_J2",
+         "Sporadic.card_G24", "Sporadic.simple_G24"],
+        "G24Lean4Web.lean")
 
 
 if __name__ == "__main__":

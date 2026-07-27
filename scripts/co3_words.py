@@ -29,8 +29,12 @@ def eval_word(w, letters, n):
     return p
 
 
+CUBE_LETTERS = set("abcdefABCDEF")
+
+
 def simplify(w):
-    """Free reduction plus order-3 collapses (xxx -> [], xx -> X)."""
+    """Free reduction plus order-3 collapses (xxx -> [], xx -> X) for
+    the letters listed in `CUBE_LETTERS` (order-3 generators only)."""
     flip = {"a": "A", "A": "a", "b": "B", "B": "b", "c": "C", "C": "c",
             "d": "D", "D": "d", "e": "E", "E": "e", "f": "F", "F": "f"}
     changed = True
@@ -48,10 +52,12 @@ def simplify(w):
         out = []
         i = 0
         while i < len(w):
-            if i + 2 < len(w) and w[i] == w[i + 1] == w[i + 2]:
+            if (i + 2 < len(w) and w[i] == w[i + 1] == w[i + 2]
+                    and w[i] in CUBE_LETTERS):
                 i += 3
                 changed = True
-            elif i + 1 < len(w) and w[i] == w[i + 1]:
+            elif (i + 1 < len(w) and w[i] == w[i + 1]
+                    and w[i] in CUBE_LETTERS):
                 out.append(flip[w[i]])
                 i += 2
                 changed = True

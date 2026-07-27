@@ -34,6 +34,7 @@ recorded.
 | Sporadic groups | `McL` | `Sporadic.simple_McL`, order `898128000` (`Sporadic.card_McL`); fully verified 2026-07-26 via `scripts/check_mcl.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Sporadic groups | `Co3` | `Sporadic.simple_Co3`, order `495766656000` (`Sporadic.card_Co3`); fully verified 2026-07-27 via `scripts/check_co3.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Groups of Lie type | `PSU(4,3)` | `Sporadic.simple_U43`, order `3265920` (`Sporadic.card_U43`); fully verified 2026-07-26 (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
+| Groups of Lie type | `G2(4)` | `Sporadic.simple_G24`, order `251596800` (`Sporadic.card_G24`); fully verified 2026-07-28 via `scripts/check_g24.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 
 ```lean
 import FiniteSimpleGroups
@@ -163,6 +164,18 @@ library is self-contained.
   generators, and the four-element final stabilizer realizes both
   outer completions of the McLaughlin graph inside `Co3` — the
   membership certificate is a kernel-checked 1027-letter word.
+  The `G2(4)` order is pinned through a descent to the Hall-Janko
+  point stabilizer: the stabilizer of a point of the 416-vertex
+  rank-3 graph restricts faithfully into the automorphism group of
+  the induced Hall-Janko graph, which pin certificates and an 8-way
+  forced completion tree bound by `2 |J2|`; the Lagrange dichotomy
+  `{|J2|, 2 |J2|}` is decided by the fourth parity mechanism of the
+  project — a second permutation representation on the 1365
+  long-root subgroups (materialized as 96-point fixed-set unions
+  with GMP-bitmask membership certificates), on which every member
+  acts evenly (order-3 generators for free, `g24d` via a 66-letter
+  word) while the cube of the lifted outer field automorphism is an
+  odd permutation by the `σ⁴ = 1` cycle-type formula.
 * **Simplicity** of `M11` is by a conjugacy-class counting certificate.
   `M12`, `M22`, `M23`, `M24`, `HS`, `J2`, and `J1` use the classical
   point-stabilizer route: the stabilizer of a point is identified with the
