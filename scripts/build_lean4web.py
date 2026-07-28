@@ -439,6 +439,61 @@ IsSimpleGroup G2(4).""",
          "Sporadic.card_J2", "Sporadic.simple_J2",
          "Sporadic.card_G24", "Sporadic.simple_G24"],
         "G24Lean4Web.lean")
+    suz = [
+        "Suz/SuzMask.lean",
+        *sorted(str(p.relative_to(SRC)) for p in
+                (SRC / "Suz" / "Symm").glob("Shard*.lean")),
+        "Suz/SymmA.lean",
+        "Suz/PermSuza.lean",
+        "Suz/PermSuzb.lean",
+        "Suz/PermSuzc.lean",
+        "Suz/PermSuzd.lean",
+        "Suz/PermSuze.lean",
+        "Suz/PermSuzf.lean",
+        "Suz/MaskCore.lean",
+        *sorted(str(p.relative_to(SRC)) for p in
+                (SRC / "Suz" / "Transport").glob("*.lean")),
+        "Suz/Preserves.lean",
+        "Suz/Words.lean",
+        "Suz/ChainLevel0.lean",
+        "Suz/ChainStab416.lean",
+        "Suz/ChainStabFam.lean",
+        "Suz/BetaData.lean",
+        "Suz/SuzGroup.lean",
+        "Suz/SuzDWord.lean",
+        "Suz/SuzSign.lean",
+        "Suz/SuzResidual.lean",
+        "G24/AutG416.lean",
+        "Suz/RhoData.lean",
+        *sorted(str(p.relative_to(SRC)) for p in
+                (SRC / "Suz" / "Bridge416Shards").glob("*.lean")),
+        "Suz/Bridge416.lean",
+        *sorted(str(p.relative_to(SRC)) for p in
+                (SRC / "Suz" / "BetaTransport").glob("*.lean")),
+        "Suz/BetaPres.lean",
+        "Suz/SuzDescent.lean",
+        "Suz/SuzCardinality.lean",
+        "Suz/SuzSimplicity.lean",
+        "Suz/Statement.lean",
+    ]
+    if not all((SRC / m).exists() for m in suz):
+        print("skipping SuzLean4Web.lean (Suz sources incomplete)")
+        return
+    assemble(
+        J2_MODULES + g24 + suz,
+        """Suz (Suzuki sporadic group) proof.
+
+It contains the full J2, PSU(3,3), and G2(4) layers it depends on,
+the bitmask Suzuki graph on 1782 points (infinity + the 416-point
+G2(4) orbit + the 1365 long-root family), the mask-transport
+preservation certificates, the vertex-parity separation (members are
+even, the outer witness is odd), |Suz| = 448345497600, and
+IsSimpleGroup Suz.""",
+        ["Sporadic.card_U33", "Sporadic.simple_U33",
+         "Sporadic.card_J2", "Sporadic.simple_J2",
+         "Sporadic.card_G24", "Sporadic.simple_G24",
+         "Sporadic.card_Suz", "Sporadic.simple_Suz"],
+        "SuzLean4Web.lean")
 
 
 if __name__ == "__main__":

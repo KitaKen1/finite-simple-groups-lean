@@ -102,5 +102,6 @@ build_module FiniteSimpleGroups.Sporadic.G24.StabDescent
 build_module FiniteSimpleGroups.Sporadic.G24.Cardinality
 build_module FiniteSimpleGroups.Sporadic.G24.Simplicity
 build_module FiniteSimpleGroups.Sporadic.G24.Statement
+build_module FiniteSimpleGroups.Sporadic.G24.AutG416
 
 printf 'G24 generated modules verified\n'
