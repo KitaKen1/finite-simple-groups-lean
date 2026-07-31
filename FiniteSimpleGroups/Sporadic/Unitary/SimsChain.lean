@@ -8,6 +8,7 @@ import Mathlib.Algebra.Group.Subgroup.Lattice
 import Mathlib.GroupTheory.GroupAction.Basic
 import Mathlib.Data.Finset.Image
 import Mathlib.Tactic.Group
+import Mathlib.Data.List.GetD
 
 /-!
 # The Sims verification step for stabilizer chains
@@ -145,6 +146,102 @@ theorem smul_mem_orbitSet {S : Set G} {O : Finset α} {T : α → G}
     {g : G} (hg : g ∈ Subgroup.closure S) {z : α} (hz : z ∈ O) :
     g • z ∈ O :=
   (carries_of_closure hO hSch g hg z hz).1
+
+/-! ## Boolean permutation-equality checks and fold membership -/
+
+/-- Boolean pointwise-equality check for permutations of `Fin n`
+(constant-memory kernel evaluation). -/
+def permEqB (n : ℕ) (f g : Equiv.Perm (Fin n)) : Bool :=
+  (List.finRange n).all fun x => f x == g x
+
+theorem permEqB_sound {n : ℕ} {f g : Equiv.Perm (Fin n)}
+    (h : permEqB n f g = true) : f = g := by
+  apply Equiv.ext
+  intro x
+  have hx := List.all_eq_true.mp h x (List.mem_finRange x)
+  exact eq_of_beq hx
+
+/-- A left-fold of subgroup members starting from a member stays in
+the subgroup (the fold applies each list element on the left, matching
+path-transversal products). -/
+theorem foldl_mul_mem {G : Type*} [Group G] (K : Subgroup G) :
+    ∀ (l : List G), (∀ g ∈ l, g ∈ K) → ∀ init ∈ K,
+      l.foldl (fun p g => g * p) init ∈ K := by
+  intro l
+  induction l with
+  | nil =>
+      intro _ init hinit
+      simpa using hinit
+  | cons a rest ih =>
+      intro h init hinit
+      have ha : a ∈ K := h a (by simp)
+      have hrest : ∀ g ∈ rest, g ∈ K := fun g hg =>
+        h g (List.mem_cons_of_mem a hg)
+      simpa using ih hrest (a * init) (K.mul_mem ha hinit)
+
+/-- Fold of table-indexed subgroup members: the `getD`-driven variant
+used by path transversals. -/
+theorem foldl_getD_mem {G : Type*} [Group G] (K : Subgroup G)
+    (gens : List G) (hg : ∀ g ∈ gens, g ∈ K) :
+    ∀ (idx : List ℕ) (init : G), init ∈ K →
+      idx.foldl (fun p i => gens.getD i 1 * p) init ∈ K := by
+  intro idx
+  induction idx with
+  | nil =>
+      intro init hinit
+      simpa using hinit
+  | cons a rest ih =>
+      intro init hinit
+      have ha : gens.getD a 1 ∈ K := by
+        by_cases h : a < gens.length
+        · rw [List.getD_eq_getElem gens 1 h]
+          exact hg _ (List.getElem_mem h)
+        · rw [List.getD_eq_default gens 1 (Nat.le_of_not_lt h)]
+          exact K.one_mem
+      simpa using ih (gens.getD a 1 * init) (K.mul_mem ha hinit)
+
+/-! ## Range-sharded Boolean row certificates -/
+
+/-- Boolean check of a row predicate over a range of row indices. -/
+def rowOkB (n : ℕ) (P : Fin n → Bool) (lo len : ℕ) : Bool :=
+  (List.range' lo len).all fun u => if h : u < n then P ⟨u, h⟩ else true
+
+/-- A range-sharded Boolean certificate yields the row property. -/
+theorem rowOkB_sound {n : ℕ} {P : Fin n → Bool} :
+    ∀ (len lo : ℕ), rowOkB n P lo len = true →
+      ∀ u : Fin n, lo ≤ u.val → u.val < lo + len → P u = true := by
+  intro len
+  induction len with
+  | zero =>
+      intro lo _ u hlo hhi
+      exact absurd hhi (by omega)
+  | succ m ih =>
+      intro lo hOk u hlo hhi
+      rw [rowOkB, List.range'_succ, List.all_cons,
+        Bool.and_eq_true] at hOk
+      obtain ⟨hhead, htail⟩ := hOk
+      by_cases hu : u.val = lo
+      · have hlt : lo < n := hu ▸ u.isLt
+        rw [dif_pos hlt] at hhead
+        have hueq : (⟨lo, hlt⟩ : Fin n) = u := Fin.ext hu.symm
+        rwa [hueq] at hhead
+      · exact ih (lo + 1) htail u (by omega) (by omega)
+
+/-- Applying a left-fold product of permutations equals folding the
+applications: the bridge from transversal words to table folds. -/
+theorem foldl_perm_apply {α : Type*} (gens : List (Equiv.Perm α)) :
+    ∀ (idx : List ℕ) (p : Equiv.Perm α) (x : α),
+      (idx.foldl (fun q i => gens.getD i 1 * q) p) x =
+        idx.foldl (fun y i => (gens.getD i 1) y) (p x) := by
+  intro idx
+  induction idx with
+  | nil =>
+      intro p x
+      rfl
+  | cons a rest ih =>
+      intro p x
+      rw [List.foldl_cons, List.foldl_cons, ih]
+      rfl
 
 end SimsChain
 end Sporadic

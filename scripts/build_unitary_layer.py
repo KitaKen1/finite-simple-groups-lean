@@ -120,20 +120,39 @@ def eval_word(w, letters):
 
 def bfs_state_words(letters, key_points, n):
     """BFS over the images of `key_points`, tracking first-visit words.
-    Returns {state: word} with state = tuple of images of key_points."""
+    Returns {state: word}; internally packs states into ints and words
+    into bytes to stay compact at 693 points (tens of millions of
+    states)."""
+    kp = len(key_points)
+
+    def pack(st):
+        v = 0
+        for x in st:
+            v = v * n + x
+        return v
+
     start = tuple(key_points)
-    seen = {start: []}
+    seen = {pack(start): b""}
     queue = [start]
     keys = sorted(letters)
     for st in queue:
-        w = seen[st]
+        w = seen[pack(st)]
         for nm in keys:
             g = letters[nm]
             st2 = tuple(g[x] for x in st)
-            if st2 not in seen:
-                seen[st2] = w + [nm]
+            k2 = pack(st2)
+            if k2 not in seen:
+                seen[k2] = w + bytes([nm])
                 queue.append(st2)
-    return seen
+    out = {}
+    for k, w in seen.items():
+        st = []
+        v = k
+        for _ in range(kp):
+            st.append(v % n)
+            v //= n
+        out[tuple(reversed(st))] = list(w)
+    return out
 
 
 def meet_words(targets, letters, n, depth_fwd=8, depth_back=7):
@@ -279,6 +298,56 @@ def build_data(n):
     cfg = LAYERS[n]
     N = cfg["npoints"]
     ORDER = cfg["order"]
+    import os
+    cache = f"/tmp/u{n}2_data.pkl"
+    if os.path.exists(cache) and "--fresh" not in sys.argv:
+        import pickle
+        with open(cache, "rb") as fh:
+            snap = pickle.load(fh)
+        print(f"loaded data snapshot {cache}")
+        nbr = [set(x) for x in snap["nbr"]]
+        deg = snap["deg"]
+        wit_nbr = []
+        wit_far = []
+        for u in range(N):
+            rown, rowf = [], []
+            for v in range(N):
+                if v != u and v not in nbr[u]:
+                    rown.append(min(nbr[u] & nbr[v]))
+                else:
+                    rown.append(0)
+                if v in nbr[u]:
+                    rowf.append(min(set(range(N)) - nbr[u] - nbr[v]
+                                    - {u, v}))
+                else:
+                    rowf.append(0)
+            wit_nbr.append(rown)
+            wit_far.append(rowf)
+        gens = [tuple(g) for g in snap["gens"]]
+        taus = [tuple(t) for t in snap["taus"]]
+
+        def swaps_of(pp):
+            cycs = cycles_of(pp)
+            assert all(len(c) == 2 for c in cycs)
+            return [tuple(c) for c in cycs]
+
+        return dict(
+            n=n, cfg=cfg, N=N, deg=deg, iso=None, nbr=nbr, taus=taus,
+            wit_nbr=wit_nbr, wit_far=wit_far, gens=gens,
+            gen_centres=snap["gen_centres"], b1=snap["b1"],
+            b5=snap["b5"], b2=snap["b2"], orb12=snap["orb12"],
+            orb32=snap["orb32"], orb3=snap["orb3"], o3=snap["o3"],
+            orbit_word=snap["orbit_word"],
+            level2_word=snap["level2_word"],
+            nonedge_word=snap["nonedge_word"],
+            level3_word=snap["level3_word"],
+            tail_words=snap["tail_words"],
+            tail_perms=snap["tail_perms"],
+            tail_probe=snap["tail_probe"], tail=snap["tail"],
+            comm=snap["comm"], fperm=tuple(snap["fperm"]),
+            pins=snap["pins"], pin_rules=snap["pin_rules"], steps=[],
+            gen_swaps=[swaps_of(g) for g in gens],
+            f_swaps=swaps_of(tuple(snap["fperm"])))
     iso = isotropic_points(n)
     assert len(iso) == N, (len(iso), N)
     index = {v: i for i, v in enumerate(iso)}
@@ -349,21 +418,31 @@ def build_data(n):
         return o[0] if isinstance(o, tuple) else o
 
     gen_centres = None
-    for a in range(1, N):
+    need = n  # n-dimensional centres need n transvections
+    for a in (range(1, min(8, N)) if need <= 5 else []):
         if gen_centres:
             break
-        for b in range(a + 1, min(a + 40, N)):
+        for b in range(a + 1, min(a + 30, N)):
             if gen_centres:
                 break
-            for c in range(b + 1, min(b + 40, N)):
-                for d in range(c + 1, min(c + 40, N)):
+            for c in range(b + 1, min(b + 30, N)):
+                for d in range(c + 1, min(c + 30, N)):
                     picks = [0, a, b, c, d]
                     if order_of([taus[x] for x in picks]) == ORDER:
                         gen_centres = picks
                         break
                 if gen_centres:
                     break
-    assert gen_centres, "no generating quintuple found"
+    if gen_centres is None:
+        # deterministic random search with `need` transvections
+        import random as _rg
+        rg = _rg.Random(20260731)
+        for _ in range(4000):
+            picks = [0] + sorted(rg.sample(range(1, N), need - 1))
+            if order_of([taus[x] for x in picks]) == ORDER:
+                gen_centres = picks
+                break
+    assert gen_centres, "no generating set found"
     gens = [taus[c] for c in gen_centres]
     print(f"generators: transvections at centres {gen_centres}")
 
@@ -734,13 +813,77 @@ def build_data(n):
           f"{'*'.join(str(len(r[-1])) for r in pin_rules)} = {prod}")
     assert prod == cfg["autorder"], (prod, cfg["autorder"])
 
-    import build_mcl
-    build_mcl.NV = N
-    nbrs_sets = [set(x) for x in nbr]
-    steps, img = build_mcl.forced_steps_partial(
-        nbrs_sets, {q: q for q in pins})
-    assert len(img) == N and all(img[q] == q for q in range(N))
-    print(f"pin residual: {len(steps)} forced steps to the identity")
+    def forced_steps_rich(pins_list):
+        det = list(pins_list)
+        det_set = set(det)
+        steps = []
+        while len(det_set) < N:
+            progress = False
+            for v in range(N):
+                if v in det_set:
+                    continue
+                mems = [u for u in det if v in nbr[u]]
+                notmems = [u for u in det if v not in nbr[u]]
+                cands = set(range(N)) - det_set
+                for u in mems:
+                    cands &= nbr[u]
+                for u in notmems:
+                    cands -= nbr[u] | {u}
+                counts = []
+                counts2 = []
+                if len(cands) > 1:
+                    for u in det:
+                        c = len(nbr[v] & nbr[u])
+                        newc = {w for w in cands
+                                if len(nbr[w] & nbr[u]) == c}
+                        if len(newc) < len(cands):
+                            counts.append((u, c))
+                            cands = newc
+                        if len(cands) == 1:
+                            break
+                if len(cands) > 1:
+                    import itertools as _i2
+                    for u1, u2 in _i2.combinations(det[-12:], 2):
+                        c = len(nbr[v] & nbr[u1] & nbr[u2])
+                        newc = {w for w in cands
+                                if len(nbr[w] & nbr[u1] & nbr[u2]) == c}
+                        if len(newc) < len(cands):
+                            counts2.append((u1, u2, c))
+                            cands = newc
+                        if len(cands) == 1:
+                            break
+                if len(cands) == 1 and v in cands:
+                    # excl: pins not adjacent already covered; explicit
+                    # exclusions are unnecessary because cands is exact
+                    steps.append((v, v, mems, notmems, [], counts,
+                                  counts2))
+                    det.append(v)
+                    det_set.add(v)
+                    progress = True
+            if not progress:
+                raise AssertionError(
+                    ("forcing stalled", len(det_set), N))
+        return steps
+
+    _snapshot = dict(
+        nbr=[sorted(x) for x in nbr], pins=list(pins),
+        pin_rules=pin_rules, gen_centres=gen_centres,
+        orbit_word=orbit_word, level2_word=level2_word,
+        nonedge_word=nonedge_word, level3_word=level3_word,
+        tail_words=tail_words, tail_perms=tail_perm_list,
+        tail_probe=tail_probe, tail=tail_count, b1=b1, b5=b5, b2=b2,
+        orb3=sorted(orb3), o3=o3, comm=comm, fperm=fperm,
+        taus=taus, gens=gens, deg=deg,
+        orb12=orb12, orb32=orb32,
+        gen_swaps=gen_swaps if False else None)
+    import pickle
+    with open(f"/tmp/u{n}2_data.pkl", "wb") as fh:
+        pickle.dump(_snapshot, fh)
+    print(f"data snapshot cached to /tmp/u{n}2_data.pkl")
+
+    steps = forced_steps_rich(pins)
+    print(f"pin residual: {len(steps)} forced steps to the identity"
+          f" ({sum(1 for st in steps if st[5] or st[6])} with counts)")
 
     def swaps_of(p):
         cycs = cycles_of(p)
@@ -840,7 +983,8 @@ def table2d(name, rows, N, rowchunk=24, inner=40):
                 subs.append("[" + ", ".join(
                     str(v) for v in rows[c][j:j + inner]) + "]")
             rr.append(wrap_chain(
-                subs, ",", f"  | {c} => [", "      ", tail="]"))
+                subs, ",", f"  | {c} =>\n      [", "      ",
+                tail="]", width=94))
         rr.append("  | _ => []")
         parts.append(f"""
 set_option maxRecDepth 1000000 in
@@ -864,6 +1008,45 @@ def {name} (u v : Fin {N}) : Fin {N} :=
 {chr(10).join(dispatch)}
 """)
     return "".join(parts)
+
+
+def flat_perm_table(name, vals, N):
+    """Flat-Nat encoded value table plus its application function.
+
+    All N values are packed into one Nat with `bits`-wide fields, so a
+    lookup is a single GMP shift and mask -- measured ~120x faster in
+    the kernel than walking a chunked list."""
+    bits = max(1, (N - 1).bit_length())
+    flat = 0
+    for i, v in enumerate(vals):
+        flat |= int(v) << (bits * i)
+    mask = (1 << bits) - 1
+    return ("/-- Flat encoding of `" + name + "` (" + str(bits)
+            + "-bit fields). -/\ndef " + name + "Flat : Nat :=\n  "
+            + str(flat) + "\n\n/-- Table application for `" + name
+            + "`. -/\ndef " + name + "App (x : Fin " + str(N)
+            + ") : Fin " + str(N) + " :=\n  ⟨((" + name + "Flat >>> ("
+            + str(bits) + " * x.val)) &&& " + str(mask) + ") % "
+            + str(N) + ",\n    Nat.mod_lt _ (by norm_num)⟩\n")
+
+
+def flat_rows_table(name, rows, N, chunk=64):
+    """A table of flat-encoded permutations, one per row index."""
+    bits = max(1, (N - 1).bit_length())
+    mask = (1 << bits) - 1
+    flats = []
+    for r in rows:
+        f = 0
+        for i, v in enumerate(r):
+            f |= int(v) << (bits * i)
+        flats.append(str(f))
+    tab = chunked_table(name + "Flat", flats, "Nat", N, chunk=chunk)
+    app = ("/-- Row-indexed table application for `" + name + "`. -/\n"
+           "def " + name + "App (c : Fin " + str(N) + ") (x : Fin "
+           + str(N) + ") : Fin " + str(N) + " :=\n  ⟨((" + name
+           + "Flat c >>> (" + str(bits) + " * x.val)) &&& " + str(mask)
+           + ") % " + str(N) + ",\n    Nat.mod_lt _ (by norm_num)⟩\n")
+    return tab + "\n" + app
 
 
 def shard_ranges(total, parts):
@@ -929,6 +1112,15 @@ def {name} (x : Fin {self.N}) : Word :=
 {body}
 """
 
+    def mask_finset(self, name, xs):
+        m = sum(1 << x for x in xs)
+        return ("/-- Membership bitmask of `" + name + "`. -/\n"
+                "def " + name + "Mask : Nat :=\n  " + str(m) + "\n\n"
+                "/-- `" + name + "` as a finset. -/\n"
+                "def " + name + " : Finset (Fin " + str(self.N)
+                + ") :=\n  Finset.univ.filter fun z =>\n    "
+                + name + "Mask.testBit z.val = true\n")
+
     def finset_lit(self, xs, first="  ({", cont="     "):
         toks = [str(x) for x in xs]
         return wrap_chain(toks, ",", first, cont,
@@ -941,22 +1133,24 @@ def gen_basic(E):
     body = []
     for i, ck in enumerate(d["gen_centres"], start=1):
         g = d["gens"][i - 1]
-        tab = chunked_table(f"e{i}Tab", [f"({v} : Fin {N})" for v in g],
-                            f"(Fin {N})", N)
+        tab = flat_perm_table("e" + str(i), list(g), N)
         body.append(f"""{tab}
 set_option maxHeartbeats 409600000 in
--- Involution certificate for the table.
+-- Involution certificate for the flat table.
 set_option maxRecDepth 1000000 in
-theorem e{i}Tab_invol : ∀ x : Fin {N}, e{i}Tab (e{i}Tab x) = x := by
+theorem e{i}App_invol : ∀ x : Fin {N}, e{i}App (e{i}App x) = x := by
   decide +kernel
 
 /-- Generator {i}: the unitary transvection at the isotropic point
-`{ck}` (an involution, given by its value table). -/
+`{ck}` (an involution, given by its flat value table). -/
 def {E.gen_name(i)} : {E.perm} :=
-  ⟨e{i}Tab, e{i}Tab, e{i}Tab_invol, e{i}Tab_invol⟩
+  ⟨e{i}App, e{i}App, e{i}App_invol, e{i}App_invol⟩
 
 theorem {E.gen_name(i)}_inv : {E.gen_name(i)}⁻¹ = {E.gen_name(i)} :=
   rfl
+
+theorem {E.gen_name(i)}_apply (x : Fin {N}) :
+    {E.gen_name(i)} x = e{i}App x := rfl
 """)
     mems = "\n\n".join(
         f"""theorem {nm}_mem : {nm} ∈ {E.tag}Subgroup :=
@@ -1113,125 +1307,228 @@ private theorem {name}_shard{k} :
     return shards, asm
 
 
+def row_cert(E, name, parts, heartbeats, comment):
+    """Sharded rowOkB certificates plus the assembled row theorem."""
+    N = E.N
+    ranges = shard_ranges(N, parts)
+    shards = []
+    for k, (lo, hi) in enumerate(ranges):
+        shards.append(
+            "\nset_option maxHeartbeats " + str(heartbeats) + " in\n"
+            "-- " + comment + " (rows " + str(lo) + ".." + str(hi - 1)
+            + ").\nset_option maxRecDepth 1000000 in\n"
+            "private theorem " + name + "Ok" + str(k) + " :\n"
+            "    SimsChain.rowOkB " + str(N) + " " + name + "Row "
+            + str(lo) + " " + str(hi - lo) + " = true := by\n"
+            "  decide +kernel\n")
+    asm = ["  intro u"]
+    for k, (lo, hi) in enumerate(ranges):
+        call = ("SimsChain.rowOkB_sound " + str(hi - lo) + " " + str(lo)
+                + " " + name + "Ok" + str(k) + " u (by omega) (by omega)")
+        if hi < N:
+            asm.append("  rcases Nat.lt_or_ge u.val " + str(hi)
+                       + " with h" + str(k + 1) + " | h" + str(k + 1))
+            asm.append("  · exact " + call)
+        else:
+            asm.append("  exact " + call)
+    thm = ("\ntheorem " + name + "_all : ∀ u : Fin " + str(N) + ", "
+           + name + "Row u = true := by\n" + "\n".join(asm) + "\n")
+    return "".join(shards) + thm
+
+
 def gen_graph(E):
     d = E.d
     N = E.N
     nbr = d["nbr"]
-    rows = []
-    for v in range(N):
-        toks = [str(x) for x in sorted(nbr[v])]
-        line = f"  | {v} => ({{{', '.join(toks)}}} : Finset (Fin {N}))"
-        if len(line) <= 100:
-            rows.append(line)
-        else:
-            rows.append(wrap_chain(
-                toks, ",", f"  | {v} => ({{", "      ",
-                tail=f"}} : Finset (Fin {N}))"))
-    rows.append(f"  | _ => (∅ : Finset (Fin {N}))")
-    rows_body = "\n".join(rows)
+    masks = [sum(1 << v for v in sorted(nbr[u])) for u in range(N)]
+    mask_tab = chunked_table("nbrMask", [str(m) for m in masks], "Nat",
+                             N, chunk=64)
+    ps = max(2, N // 100)
 
-    symm_sh, symm_asm = range_sharded(
-        E, "mem_nbrs_symm", "u",
-        f"∀ v : Fin {N}, u ∈ nbrs v → v ∈ nbrs u",
-        2, 409600000, "Generated symmetry certificate")
-    wit_nbr_tab = table2d("witNbrTab", d["wit_nbr"], N)
-    wit_far_tab = table2d("witFarTab", d["wit_far"], N)
-    common_sh, common_asm = range_sharded(
-        E, "witNbr_ok", "u",
-        f"∀ v : Fin {N}, u ≠ v → v ∉ nbrs u →\n"
-        f"        witNbrTab u v ∈ nbrs u ∧ witNbrTab u v ∈ nbrs v",
-        4, 819200000, "Generated diameter-two witness certificate")
-    noncommon_sh, noncommon_asm = range_sharded(
-        E, "witFar_ok", "u",
-        f"∀ v : Fin {N}, v ∈ nbrs u →\n"
-        f"        witFarTab u v ∉ nbrs u ∧ witFarTab u v ∉ nbrs v ∧\n"
-        f"        witFarTab u v ≠ u ∧ witFarTab u v ≠ v",
-        4, 819200000,
-        "Generated complement-diameter-two witness certificate")
+    symm = row_cert(E, "symm", ps, 409600000,
+                    "Generated symmetry certificate")
+    irr = row_cert(E, "irr", 2, 102400000,
+                   "Generated irreflexivity certificate")
+    diam = row_cert(E, "diam", ps * 2, 819200000,
+                    "Generated diameter-two certificate")
+    codiam = row_cert(E, "codiam", ps * 2, 819200000,
+                      "Generated complement-diameter-two certificate")
 
-    pres_certs = []
+    pres_blocks = []
     for i, nm in enumerate(E.gen_names(), start=1):
-        sh, asm = range_sharded(
-            E, f"{nm}_pres", "v",
-            f"(nbrs v).image {nm} = nbrs ({nm} v)",
-            2, 409600000, "Generated neighbour-map certificate")
-        pres_certs.append("".join(sh) + f"""
-theorem {nm}_preserves_nbrs : PreservesNbrs {nm} := by
-  intro v
-{chr(10).join(asm)}
-""")
+        pres_blocks.append(
+            "\n/-- Adjacency row check for generator " + str(i) + ". -/\n"
+            "def pres" + str(i) + "Row (u : Fin " + str(N)
+            + ") : Bool :=\n  (List.finRange " + str(N)
+            + ").all fun v => adjB (" + nm + " u) (" + nm
+            + " v) == adjB u v\n"
+            + row_cert(E, "pres" + str(i), ps, 409600000,
+                       "Generated adjacency-preservation certificate")
+            + "\ntheorem " + nm + "_preserves_adj :\n"
+            "    ∀ u v : Fin " + str(N) + ", adjB (" + nm + " u) ("
+            + nm + " v) = adjB u v := by\n"
+            "  intro u v\n"
+            "  exact eq_of_beq (List.all_eq_true.mp (pres" + str(i)
+            + "_all u) v (List.mem_finRange v))\n"
+            "\ntheorem " + nm + "_preserves_nbrs : PreservesNbrs "
+            + nm + " :=\n  preservesNbrs_of_adj " + nm
+            + "_preserves_adj\n")
+
+    if d["n"] >= 6:
+        suborb_txt = ""
+    else:
+        suborb_txt = (
+            "/-! ## Structural facts for the chain -/\n\n"
+            + E.mask_finset("orbNbrSet", d["orb12"]) + "\n"
+            + E.mask_finset("orbFarSet", d["orb32"]) + "\n"
+            "set_option maxHeartbeats 409600000 in\n"
+            "set_option maxRecDepth 1000000 in\n"
+            "/-- The neighbours of `0` are the near suborbit. -/\n"
+            "theorem nbrs_zero : nbrs 0 = orbNbrSet := by\n"
+            "  ext w\n  simp only [mem_nbrs_iff]\n  revert w\n"
+            "  decide +kernel\n\n"
+            "set_option maxHeartbeats 409600000 in\n"
+            "set_option maxRecDepth 1000000 in\n"
+            "/-- The non-neighbours of `0` are the far suborbit. -/\n"
+            "theorem non_nbrs_zero :\n"
+            "    ∀ w : Fin " + str(N) + ", w ∉ nbrs 0 → w ≠ 0 →"
+            " w ∈ orbFarSet := by\n"
+            "  simp only [mem_nbrs_iff]\n  decide +kernel\n")
 
     pres_cases = "\n".join(
-        f"      · exact {nm}_preserves_nbrs" for nm in E.gen_names())
+        "      · exact " + nm + "_preserves_nbrs"
+        for nm in E.gen_names())
     rfl_bars = " | ".join(["rfl"] * E.ngens)
 
     text = f"""{HEADER}import {E.mod}.Words
+import FiniteSimpleGroups.Sporadic.Unitary.SimsChain
 
 /-!
-# The collinearity graph on {N} points
+# The collinearity graph on {N} points, as vertex bitmasks
 
-Neighbour map, symmetry/diameter certificates (sharded by row ranges),
-generator preservation with closure induction, and the base suborbits.
+Adjacency is a `Nat` bitmask per vertex, so every bulk certificate is a
+constant-cost `testBit` fold: symmetry, irreflexivity, both
+diameter-two statements (with the witness produced by a Boolean
+search), and adjacency preservation for the generators.  The
+`Finset`-valued neighbour map used by the downstream layers is the
+filter of the adjacency test.
 -/
 
 namespace Sporadic
 namespace {E.tag}
 
 set_option Elab.async false
+{mask_tab}
+/-- Adjacency test. -/
+def adjB (u v : Fin {N}) : Bool :=
+  (nbrMask u).testBit v.val
 
 /-- The neighbour map of the collinearity graph. -/
 def nbrs (v : Fin {N}) : Finset (Fin {N}) :=
-  match v.val with
-{rows_body}
+  Finset.univ.filter fun w => adjB v w = true
+
+theorem mem_nbrs_iff {{u w : Fin {N}}} : w ∈ nbrs u ↔ adjB u w = true := by
+  simp [nbrs]
 
 /-- A permutation preserves the neighbour map. -/
 def PreservesNbrs (g : {E.perm}) : Prop :=
   ∀ v : Fin {N}, (nbrs v).image g = nbrs (g v)
 
-instance (g : {E.perm}) : Decidable (PreservesNbrs g) :=
-  inferInstanceAs
-    (Decidable (∀ v : Fin {N}, (nbrs v).image g = nbrs (g v)))
-{"".join(symm_sh)}
+/-- Pointwise adjacency preservation gives neighbour-map preservation. -/
+theorem preservesNbrs_of_adj {{g : {E.perm}}}
+    (h : ∀ u v : Fin {N}, adjB (g u) (g v) = adjB u v) :
+    PreservesNbrs g := by
+  intro v
+  ext w
+  simp only [Finset.mem_image, mem_nbrs_iff]
+  constructor
+  · rintro ⟨x, hx, rfl⟩
+    rw [h v x]
+    exact hx
+  · intro hw
+    have hgi : g (g⁻¹ w) = w := Equiv.Perm.eq_inv_iff_eq.mp rfl
+    refine ⟨g⁻¹ w, ?_, hgi⟩
+    rw [← h v (g⁻¹ w), hgi]
+    exact hw
+
+/-- Row predicate: symmetry of the adjacency test. -/
+def symmRow (u : Fin {N}) : Bool :=
+  (List.finRange {N}).all fun v => adjB u v == adjB v u
+{symm}
+theorem adjB_symm : ∀ u v : Fin {N}, adjB u v = adjB v u := by
+  intro u v
+  exact eq_of_beq (List.all_eq_true.mp (symm_all u) v
+    (List.mem_finRange v))
+
 /-- Adjacency is symmetric. -/
 theorem mem_nbrs_symm : ∀ u v : Fin {N}, u ∈ nbrs v → v ∈ nbrs u := by
-  intro u
-{chr(10).join(symm_asm)}
+  intro u v h
+  rw [mem_nbrs_iff] at h ⊢
+  rw [adjB_symm]
+  exact h
 
-set_option maxHeartbeats 102400000 in
--- Generated irreflexivity certificate.
-set_option maxRecDepth 1000000 in
+/-- Row predicate: irreflexivity. -/
+def irrRow (u : Fin {N}) : Bool :=
+  !adjB u u
+{irr}
 /-- No vertex is its own neighbour. -/
 theorem not_mem_nbrs_self : ∀ v : Fin {N}, v ∉ nbrs v := by
-  decide +kernel
-{wit_nbr_tab}{wit_far_tab}{"".join(common_sh)}
-private theorem witNbr_ok :
-    ∀ u v : Fin {N}, u ≠ v → v ∉ nbrs u →
-      witNbrTab u v ∈ nbrs u ∧ witNbrTab u v ∈ nbrs v := by
-  intro u
-{chr(10).join(common_asm)}
+  intro v hv
+  rw [mem_nbrs_iff] at hv
+  have h := irr_all v
+  rw [irrRow, hv] at h
+  exact absurd h (by decide)
 
+/-- Row predicate: a common neighbour exists for every non-edge. -/
+def diamRow (u : Fin {N}) : Bool :=
+  (List.finRange {N}).all fun v =>
+    (u == v) || adjB u v ||
+      (List.finRange {N}).any fun w => adjB u w && adjB v w
+{diam}
 /-- The graph has diameter two. -/
 theorem common_nbr_exists :
     ∀ u v : Fin {N}, u ≠ v → v ∉ nbrs u →
       ∃ w : Fin {N}, w ∈ nbrs u ∧ w ∈ nbrs v := by
   intro u v huv hadj
-  exact ⟨witNbrTab u v, witNbr_ok u v huv hadj⟩
-{"".join(noncommon_sh)}
-private theorem witFar_ok :
-    ∀ u v : Fin {N}, v ∈ nbrs u →
-      witFarTab u v ∉ nbrs u ∧ witFarTab u v ∉ nbrs v ∧
-      witFarTab u v ≠ u ∧ witFarTab u v ≠ v := by
-  intro u
-{chr(10).join(noncommon_asm)}
+  rw [mem_nbrs_iff] at hadj
+  have hv := List.all_eq_true.mp (diam_all u) v (List.mem_finRange v)
+  rcases Bool.or_eq_true _ _ |>.mp hv with h1 | h2
+  · rcases Bool.or_eq_true _ _ |>.mp h1 with he | ha
+    · exact absurd (eq_of_beq he) huv
+    · exact absurd ha hadj
+  · obtain ⟨w, _, hw⟩ := List.any_eq_true.mp h2
+    obtain ⟨hwu, hwv⟩ := Bool.and_eq_true _ _ |>.mp hw
+    exact ⟨w, mem_nbrs_iff.mpr hwu, mem_nbrs_iff.mpr hwv⟩
 
+/-- Row predicate: a common non-neighbour exists for every edge. -/
+def codiamRow (u : Fin {N}) : Bool :=
+  (List.finRange {N}).all fun v =>
+    !adjB u v ||
+      (List.finRange {N}).any fun w =>
+        !adjB u w && !adjB v w && !(w == u) && !(w == v)
+{codiam}
 /-- The complement has diameter two. -/
 theorem common_non_nbr_exists :
     ∀ u v : Fin {N}, v ∈ nbrs u →
       ∃ w : Fin {N}, w ∉ nbrs u ∧ w ∉ nbrs v ∧ w ≠ u ∧ w ≠ v := by
   intro u v hadj
-  obtain ⟨h1, h2, h3, h4⟩ := witFar_ok u v hadj
-  exact ⟨witFarTab u v, h1, h2, h3, h4⟩
-{"".join(pres_certs)}
+  rw [mem_nbrs_iff] at hadj
+  have hv := List.all_eq_true.mp (codiam_all u) v (List.mem_finRange v)
+  rcases Bool.or_eq_true _ _ |>.mp hv with h1 | h2
+  · rw [hadj] at h1
+    exact absurd h1 (by decide)
+  · obtain ⟨w, _, hw⟩ := List.any_eq_true.mp h2
+    obtain ⟨hw3, hwv⟩ := Bool.and_eq_true _ _ |>.mp hw
+    obtain ⟨hw2, hwu⟩ := Bool.and_eq_true _ _ |>.mp hw3
+    obtain ⟨hnu, hnv⟩ := Bool.and_eq_true _ _ |>.mp hw2
+    refine ⟨w, ?_, ?_, ?_, ?_⟩
+    · rw [mem_nbrs_iff]
+      exact fun hc => absurd (hc ▸ hnu) (by decide)
+    · rw [mem_nbrs_iff]
+      exact fun hc => absurd (hc ▸ hnv) (by decide)
+    · exact fun hc => by simp [hc] at hwu
+    · exact fun hc => by simp [hc] at hwv
+{"".join(pres_blocks)}
 /-! ## Closure certificates -/
 
 theorem PreservesNbrs.one : PreservesNbrs (1 : {E.perm}) := by
@@ -1303,6 +1600,7 @@ theorem ne_of_value (π : {E.perm}) {{u u' w : Fin {N}}}
 theorem common_count_map (π : {E.perm}) (hpres : PreservesNbrs π)
     {{u u' : Fin {N}}} (hu : π u = u') (v : Fin {N}) :
     (nbrs (π v) ∩ nbrs u').card = (nbrs v ∩ nbrs u).card := by
+  classical
   rw [← hu, ← hpres v, ← hpres u,
     ← Finset.image_inter _ _ π.injective]
   exact Finset.card_image_of_injective _ π.injective
@@ -1313,32 +1611,13 @@ theorem common_count2_map (π : {E.perm}) (hpres : PreservesNbrs π)
     (v : Fin {N}) :
     (nbrs (π v) ∩ nbrs u1' ∩ nbrs u2').card =
       (nbrs v ∩ nbrs u1 ∩ nbrs u2).card := by
+  classical
   rw [← hu1, ← hu2, ← hpres v, ← hpres u1, ← hpres u2,
     ← Finset.image_inter _ _ π.injective,
     ← Finset.image_inter _ _ π.injective]
   exact Finset.card_image_of_injective _ π.injective
 
-/-! ## Structural facts for the chain -/
-
-/-- The {d["deg"]} neighbours of the base point `0`. -/
-def orbNbrSet : Finset (Fin {N}) :=
-{E.finset_lit(d["orb12"])}
-
-/-- The {len(d["orb32"])} non-neighbours of the base point `0`. -/
-def orbFarSet : Finset (Fin {N}) :=
-{E.finset_lit(d["orb32"])}
-
-set_option maxRecDepth 1000000 in
-/-- The neighbours of `0` are exactly the near suborbit. -/
-theorem nbrs_zero : nbrs 0 = orbNbrSet := by
-  decide
-
-set_option maxRecDepth 1000000 in
-/-- The non-neighbours of `0` are exactly the far suborbit. -/
-theorem non_nbrs_zero :
-    ∀ w : Fin {N}, w ∉ nbrs 0 → w ≠ 0 → w ∈ orbFarSet := by
-  decide
-
+{suborb_txt}
 end {E.tag}
 end Sporadic
 """
@@ -1372,6 +1651,7 @@ namespace Sporadic
 namespace {E.tag}
 
 set_option Elab.async false
+set_option maxRecDepth 1000000
 
 {E.word_table(d["orbit_word"], "orbitZeroWord",
               "Words sending `0` to `x`.")}
@@ -1381,10 +1661,7 @@ set_option Elab.async false
               f"Words fixing `0` and sending `{b5}` to `x` (non-nbrs).")}
 {E.word_table(d["level3_word"], "levelThreeWord",
               f"Words fixing `0`, `{b1}` and sending `{b2}` into its orbit.")}
-/-- The {d["o3"]}-orbit of `{b2}` under the two-point stabilizer. -/
-def orb3Set : Finset (Fin {N}) :=
-{E.finset_lit(d["orb3"])}
-
+{E.mask_finset("orb3Set", d["orb3"])}
 /-- The {d["tail"]} tail words (three-point stabilizer elements). -/
 def tailWordList : List Word :=
   [
@@ -1491,25 +1768,27 @@ end Sporadic
 def gen_transvections(E):
     d = E.d
     N = E.N
-    tau_tab = table2d("tauTab", [list(t) for t in d["taus"]], N)
+    tau_tab = flat_rows_table("tau", [list(t) for t in d["taus"]], N)
 
+    psn = max(3, N // 60)
     tv_shards, tv_asm = range_sharded(
-        E, "tauTab_invol", "c",
-        f"∀ x : Fin {N}, tauTab c (tauTab c x) = x",
-        3, 819200000, "Involution certificate for the family table")
+        E, "tauApp_invol", "c",
+        f"∀ x : Fin {N}, tauApp c (tauApp c x) = x",
+        psn, 819200000, "Involution certificate for the family table")
 
     conj_blocks = []
     for i, nm in enumerate(E.gen_names(), start=1):
         sh, asm = range_sharded(
             E, f"conjPt_e{i}", "c",
             f"∀ x : Fin {N},\n"
-            f"        e{i}Tab (tauTab c (e{i}Tab x)) ="
-            f" tauTab ({nm} c) x",
-            3, 819200000, "Generated pointwise conjugation certificate")
+            f"        e{i}App (tauApp c (e{i}App x)) ="
+            f" tauApp ({nm} c) x",
+            max(3, N // 60), 819200000,
+            "Generated pointwise conjugation certificate")
         conj_blocks.append("".join(sh) + f"""
 private theorem conjPt_e{i} :
     ∀ c : Fin {N}, ∀ x : Fin {N},
-      e{i}Tab (tauTab c (e{i}Tab x)) = tauTab ({nm} c) x := by
+      e{i}App (tauApp c (e{i}App x)) = tauApp ({nm} c) x := by
   intro c
 {chr(10).join(asm)}
 
@@ -1598,14 +1877,17 @@ namespace {E.tag}
 
 set_option Elab.async false
 {tau_tab}{"".join(tv_shards)}
-theorem tauTab_invol :
-    ∀ c : Fin {N}, ∀ x : Fin {N}, tauTab c (tauTab c x) = x := by
+theorem tauApp_invol :
+    ∀ c : Fin {N}, ∀ x : Fin {N}, tauApp c (tauApp c x) = x := by
   intro c
 {chr(10).join(tv_asm)}
 
 /-- The transvection with centre `c`. -/
 def transvectionAt (c : Fin {N}) : {E.perm} :=
-  ⟨tauTab c, tauTab c, tauTab_invol c, tauTab_invol c⟩
+  ⟨tauApp c, tauApp c, tauApp_invol c, tauApp_invol c⟩
+
+theorem transvectionAt_apply (c x : Fin {N}) :
+    transvectionAt c x = tauApp c x := rfl
 
 /-- The inverse direction of a conjugation certificate. -/
 theorem conj_letter_inv {{g : {E.perm}}}
@@ -1974,7 +2256,8 @@ theorem pin{li}_length : pinList{li}.length = {len(cands)} := by
     hname = {p: (f"h{p}", str(p)) for p in pins}
     lemmas = []
     proof = []
-    for k, (v, target, mems, notmems, excl) in enumerate(steps, start=1):
+    for k, (v, target, mems, notmems, excl, fcounts, fcounts2) in \
+            enumerate(steps, start=1):
         assert target == v
         hyps, args = [], []
         for u in mems:
@@ -1987,6 +2270,18 @@ theorem pin{li}_length : pinList{li}.length = {len(cands)} := by
         for u in excl:
             hyps.append(f"w ≠ {hname[u][1]}")
             args.append(f"(ne_of_value π {hname[u][0]} (by decide))")
+        for u, c in fcounts:
+            hyps.append(f"(nbrs w ∩ nbrs {hname[u][1]}).card = {c}")
+            args.append(
+                f"((common_count_map π hpres {hname[u][0]} {v}).trans"
+                f" (by decide))")
+        for u1, u2, c in fcounts2:
+            hyps.append(
+                f"(nbrs w ∩ nbrs {hname[u1][1]} ∩"
+                f" nbrs {hname[u2][1]}).card = {c}")
+            args.append(
+                f"((common_count2_map π hpres {hname[u1][0]}"
+                f" {hname[u2][0]} {v}).trans (by decide))")
         stmt = wrap_chain(hyps, " →", f"    ∀ w : Fin {N},", "      ",
                           tail=f" → w = {target} := by")
         lemmas.append(f"private theorem force_{k} :\n{stmt}\n"
@@ -2394,9 +2689,10 @@ theorem gen{i}_in_commutator :
         for i in range(1, E.ngens + 1))
     rfl_bars = " | ".join(["rfl"] * E.ngens)
 
+    dep = "ChainCard" if E.d["n"] >= 6 else "Sign"
     text = f"""{HEADER}import Mathlib.GroupTheory.Commutator.Basic
 import Mathlib.GroupTheory.QuotientGroup.Basic
-import {E.mod}.Sign
+import {E.mod}.{dep}
 
 /-!
 # Simplicity of {E.tag} by the Iwasawa argument
@@ -2591,29 +2887,29 @@ theorem normal_zero_witness (N' : Subgroup {Sub}) (hN : N'.Normal)
       rw [Equiv.Perm.mul_apply, hm1, hm2]
     · exact normal_nonedge_witness N' hN hnN hadj hp 0 x hxadj hx0
 
-/-! ## The abelian base group T0 -/
+/-! ## The abelian base group TBase -/
 
 /-- The subgroup generated by the transvection at `0` (order 2). -/
-def T0 : Subgroup {E.perm} :=
+def TBase : Subgroup {E.perm} :=
   Subgroup.closure {{transvectionAt 0}}
 
-theorem T0_le : T0 ≤ {Sub} := by
-  rw [T0, Subgroup.closure_le]
+theorem TBase_le : TBase ≤ {Sub} := by
+  rw [TBase, Subgroup.closure_le]
   rintro _ rfl
   exact transvection_zero_mem
 
-/-- `T0` viewed inside the subgroup. -/
+/-- `TBase` viewed inside the subgroup. -/
 def TT : Subgroup {Sub} :=
-  T0.subgroupOf {Sub}
+  TBase.subgroupOf {Sub}
 
-theorem transvection_zero_mem_T0 : transvectionAt 0 ∈ T0 :=
+theorem transvection_zero_mem_TBase : transvectionAt 0 ∈ TBase :=
   Subgroup.subset_closure rfl
 
-/-- The elements of `T0` commute pairwise. -/
-theorem T0_comm : ∀ a ∈ T0, ∀ b ∈ T0, Commute a b := by
+/-- The elements of `TBase` commute pairwise. -/
+theorem TBase_comm : ∀ a ∈ TBase, ∀ b ∈ TBase, Commute a b := by
   intro a ha
   refine Subgroup.closure_induction
-    (p := fun a _ => ∀ b ∈ T0, Commute a b) ?_ ?_ ?_ ?_ ha
+    (p := fun a _ => ∀ b ∈ TBase, Commute a b) ?_ ?_ ?_ ?_ ha
   · rintro _ rfl b hb
     refine Subgroup.closure_induction
       (p := fun b _ => Commute (transvectionAt 0) b) ?_ ?_ ?_ ?_ hb
@@ -2659,7 +2955,7 @@ theorem decompose (N' : Subgroup {Sub}) (hN : N'.Normal)
           change m.1⁻¹ * x * m.1 = _
           rw [hxe, ← hk']
         rw [this]
-        exact transvection_zero_mem_T0
+        exact transvection_zero_mem_TBase
       set n : {Sub} := m * t * m⁻¹ * t⁻¹ with hndef
       have hnN : n ∈ N' := by
         rw [hndef]
@@ -2711,7 +3007,7 @@ theorem commutator_mem (N' : Subgroup {Sub}) (hN : N'.Normal)
   have hφb : φ b = φ tb := by
     rw [hb, map_mul, (hker nb).mpr hnb, one_mul]
   have hcomm : Commute ta tb := by
-    have h := T0_comm ta.1 (Subgroup.mem_subgroupOf.mp hta) tb.1
+    have h := TBase_comm ta.1 (Subgroup.mem_subgroupOf.mp hta) tb.1
       (Subgroup.mem_subgroupOf.mp htb)
     exact Subtype.ext h
   have : φ ⁅a, b⁆ = 1 := by
@@ -2830,9 +3126,14 @@ end Sporadic
 
 def gen_scripts(E):
     tag = E.tag
-    mods = ["Basic", "Words", "Graph", "Transitivity", "Transvections",
-            "Cardinality", "AutBound", "Sign", "Simplicity",
-            "Statement"]
+    if E.d["n"] >= 6:
+        mods = ["Basic", "Words", "Graph", "Transitivity",
+                "Transvections", "ChainGens", "ChainData", "ChainSift",
+                "ChainCard", "Simplicity", "Statement"]
+    else:
+        mods = ["Basic", "Words", "Graph", "Transitivity",
+                "Transvections", "Cardinality", "AutBound", "Sign",
+                "Simplicity", "Statement"]
     builds = "\n".join(
         f"build_module {E.mod}.{m}" for m in mods)
     check = f"""#!/usr/bin/env bash
@@ -2904,6 +3205,859 @@ assert_only_standard_axioms Sporadic.simple_{tag}
     (REPO / "scripts" / f"{tag}AxiomAudit.lean").write_text(audit)
 
 
+
+
+# ---------------------------------------------------------------------------
+# Sims chain emitters (layer 6+: replaces AutBound/Sign)
+# ---------------------------------------------------------------------------
+
+
+def load_sims(n):
+    import pickle
+    with open(f"/tmp/u{n}2_sims2.pkl", "rb") as fh:
+        return pickle.load(fh)
+
+
+def gen_chain_gens(E, sims):
+    """Deep strong generators as value tables with word certificates."""
+    d = E.d
+    N = E.N
+    letters = {i: d["gens"][i] for i in range(len(d["gens"]))}
+    parts = []
+    names = {}
+    for k in range(1, 5):
+        base_ws = sims["union_words"][k]
+        base_ps = sims["union_perms"][k]
+        own = len(sims["union_perms"][k]) - len(sims["union_perms"][k + 1]) \
+            if k < 4 else len(sims["union_perms"][k])
+        for j in range(own):
+            nm = f"sg{k}_{j}"
+            w = base_ws[j]
+            perm = base_ps[j]
+            chk = eval_word(w, letters)
+            assert chk == perm, (k, j)
+            fwd = flat_perm_table(nm, list(perm), N)
+            inv = flat_perm_table(nm + "Inv", list(pinv(perm)), N)
+            wlit = E.wrap_word(w, "  [", "   ")
+            parts.append(f"""{fwd}{inv}
+set_option maxHeartbeats 409600000 in
+-- Bijectivity of the flat table pair.
+set_option maxRecDepth 1000000 in
+private theorem {nm}_leftInv :
+    ∀ x : Fin {N}, {nm}InvApp ({nm}App x) = x := by
+  decide +kernel
+
+set_option maxHeartbeats 409600000 in
+set_option maxRecDepth 1000000 in
+private theorem {nm}_rightInv :
+    ∀ x : Fin {N}, {nm}App ({nm}InvApp x) = x := by
+  decide +kernel
+
+/-- Deep strong generator `{nm}` (level {k}). -/
+def {nm} : {E.perm} :=
+  ⟨{nm}App, {nm}InvApp, {nm}_leftInv, {nm}_rightInv⟩
+
+theorem {nm}_apply (x : Fin {N}) : {nm} x = {nm}App x := rfl
+
+def {nm}Word : Word :=
+{wlit}
+
+set_option maxHeartbeats 819200000 in
+-- Boolean-fold word identity connecting the table to the subgroup.
+set_option maxRecDepth 1000000 in
+private theorem {nm}_swOk :
+    SimsChain.permEqB {N} {nm} (Word.eval {nm}Word) = true := by
+  decide +kernel
+
+theorem {nm}_eq_word : {nm} = Word.eval {nm}Word :=
+  SimsChain.permEqB_sound {nm}_swOk
+
+theorem {nm}_mem : {nm} ∈ {E.tag}Subgroup := by
+  rw [{nm}_eq_word]
+  exact Word.eval_mem _
+""")
+            names.setdefault(k, []).append(nm)
+    fix_certs = []
+    for k in range(1, 5):
+        for nm in names[k]:
+            fixes = " ∧ ".join(
+                f"{nm} ({b} : Fin {N}) = {b}"
+                for b in sims["BASE"][:k])
+            if k == 1:
+                proof = "by decide"
+            else:
+                proof = "⟨" + ", ".join(["by decide"] * k) + "⟩"
+            fix_certs.append(f"""
+set_option maxRecDepth 1000000 in
+theorem {nm}_fixes : {fixes} :=
+  {proof}
+""")
+    text = f"""{HEADER}import {E.mod}.Transvections
+import FiniteSimpleGroups.Sporadic.Unitary.SimsChain
+
+/-!
+# Deep strong generators of the {E.tag} stabilizer chain
+
+Value tables, bijectivity and word certificates, and base-fixing
+certificates for the strong generators below level 0.
+-/
+
+namespace Sporadic
+namespace {E.tag}
+
+set_option Elab.async false
+{"".join(parts)}{"".join(fix_certs)}
+end {E.tag}
+end Sporadic
+"""
+    (E.dir / "ChainGens.lean").write_text(text)
+    return names
+
+
+def gen_chain_data(E, sims, names):
+    """Orbits, path tables and flat transversal tables.
+
+    Every certificate is a Boolean fold over flat value tables; the
+    permutation-level facts are derived once through
+    `SimsChain.foldl_perm_apply`."""
+    import pickle
+    d = E.d
+    N = E.N
+    tv = pickle.load(open("/tmp/u" + str(d["n"]) + "2_tv.pkl", "rb"))
+    parts = []
+    gen_lists = {}
+    app_lists = {}
+    for k in range(5):
+        lv = []
+        for j in range(k, 5):
+            lv += (E.gen_names() if j == 0 else names[j])
+        gen_lists[k] = lv
+        app_lists[k] = [
+            ("e" + str(E.gen_names().index(nm) + 1) + "App")
+            if nm in E.gen_names() else (nm + "App")
+            for nm in lv]
+
+    for k in range(5):
+        O = sims["orbits"][k]
+        olits = E.mask_finset("orbit" + str(k) + "Set", O)
+        glist = ", ".join(gen_lists[k])
+        ng = len(gen_lists[k])
+        rows = []
+        for x in range(N):
+            pth = sims["paths"][k].get(x)
+            if pth is None or not pth:
+                continue
+            toks = [str(gi) for gi in pth]
+            rows.append("  | " + str(x) + " => [" + ", ".join(toks) + "]")
+        rows.append("  | _ => []")
+        pbody = chr(10).join(rows)
+
+        sapp_arms = chr(10).join(
+            "  | " + str(i) + " => " + app_lists[k][i] + " y"
+            for i in range(ng)) + chr(10) + "  | _ => y"
+        sapp_eq_arms = chr(10).join(
+            "  | " + str(i) + " => rfl" for i in range(ng)) \
+            + chr(10) + "  | n + " + str(ng) + " => rfl"
+
+        tvtab = flat_rows_table("tv" + str(k), tv[k], N)
+        tvinv = flat_rows_table("tv" + str(k) + "Inv",
+                                [list(pinv(tuple(r))) for r in tv[k]], N)
+        ps = max(2, N // 100)
+        left = row_cert(E, "tv" + str(k) + "Left", ps, 819200000,
+                        "Transversal table bijectivity (left)")
+        right = row_cert(E, "tv" + str(k) + "Right", ps, 819200000,
+                         "Transversal table bijectivity (right)")
+        wordeq = row_cert(E, "tv" + str(k) + "Word", ps, 819200000,
+                          "Transversal agrees with its path word")
+        clos_blocks = []
+        for i in range(ng):
+            clos_blocks.append(
+                "\n/-- Orbit-closure row for generator " + str(i)
+                + ". -/\ndef clos" + str(k) + "_" + str(i)
+                + "Row (z : Fin " + str(N) + ") : Bool :=\n  !inOrb"
+                + str(k) + " z || inOrb" + str(k) + " ("
+                + app_lists[k][i] + " z)\n"
+                + row_cert(E, "clos" + str(k) + "_" + str(i), ps,
+                           819200000, "Orbit closure certificate"))
+        clos_cases = chr(10).join(
+            "  · have h := clos" + str(k) + "_" + str(i)
+            + "_all z\n"
+            "    rcases Bool.or_eq_true _ _ |>.mp h with h1 | h2\n"
+            "    · rw [hz0] at h1\n"
+            "      exact absurd h1 (by decide)\n"
+            "    · exact h2"
+            for i in range(ng))
+        bars = " | ".join(["rfl"] * ng)
+
+        parts.append(f"""
+{olits}
+/-- Boolean orbit membership for level {k}. -/
+def inOrb{k} (z : Fin {N}) : Bool :=
+  orbit{k}SetMask.testBit z.val
+
+theorem mem_orbit{k} {{z : Fin {N}}} :
+    z ∈ orbit{k}Set ↔ inOrb{k} z = true := by
+  simp [orbit{k}Set, inOrb{k}]
+
+/-- Strong generator list of level {k}. -/
+def sList{k} : List {E.perm} :=
+  [{glist}]
+
+/-- Table dispatch for the level-{k} strong generators. -/
+def sApp{k} (i : Nat) (y : Fin {N}) : Fin {N} :=
+  match i with
+{sapp_arms}
+
+theorem sApp{k}_eq : ∀ (i : Nat) (y : Fin {N}),
+    (sList{k}.getD i 1) y = sApp{k} i y := by
+  intro i y
+  match i with
+{sapp_eq_arms}
+
+/-- Transversal path table of level {k} (generator indices). -/
+def pathTab{k} (x : Fin {N}) : List Nat :=
+  match x.val with
+{pbody}
+
+/-- The level-{k} transversal as a word product. -/
+def Tword{k} (x : Fin {N}) : {E.perm} :=
+  (pathTab{k} x).foldl (fun p i => sList{k}.getD i 1 * p) 1
+
+/-- The same word, folded on values. -/
+def TwordApp{k} (z x : Fin {N}) : Fin {N} :=
+  (pathTab{k} z).foldl (fun y i => sApp{k} i y) x
+
+theorem Tword{k}_apply (z x : Fin {N}) :
+    Tword{k} z x = TwordApp{k} z x := by
+  have hfun : (fun (y : Fin {N}) (i : ℕ) => (sList{k}.getD i 1) y) =
+      (fun y i => sApp{k} i y) := by
+    funext y i
+    exact sApp{k}_eq i y
+  rw [Tword{k}, SimsChain.foldl_perm_apply, TwordApp{k}, hfun]
+  rfl
+{tvtab}
+{tvinv}
+/-- Row predicate: the flat tables are mutually inverse (left). -/
+def tv{k}LeftRow (z : Fin {N}) : Bool :=
+  (List.finRange {N}).all fun x => tv{k}InvApp z (tv{k}App z x) == x
+{left}
+/-- Row predicate: the flat tables are mutually inverse (right). -/
+def tv{k}RightRow (z : Fin {N}) : Bool :=
+  (List.finRange {N}).all fun x => tv{k}App z (tv{k}InvApp z x) == x
+{right}
+theorem tv{k}_left (z x : Fin {N}) : tv{k}InvApp z (tv{k}App z x) = x :=
+  eq_of_beq (List.all_eq_true.mp (tv{k}Left_all z) x (List.mem_finRange x))
+
+theorem tv{k}_right (z x : Fin {N}) : tv{k}App z (tv{k}InvApp z x) = x :=
+  eq_of_beq (List.all_eq_true.mp (tv{k}Right_all z) x (List.mem_finRange x))
+
+/-- The level-{k} transversal, from its flat table. -/
+def T{k} (z : Fin {N}) : {E.perm} :=
+  ⟨tv{k}App z, tv{k}InvApp z, tv{k}_left z, tv{k}_right z⟩
+
+theorem T{k}_apply (z x : Fin {N}) : T{k} z x = tv{k}App z x := rfl
+
+/-- Row predicate: the flat transversal agrees with its path word. -/
+def tv{k}WordRow (z : Fin {N}) : Bool :=
+  (List.finRange {N}).all fun x => tv{k}App z x == TwordApp{k} z x
+{wordeq}
+theorem T{k}_eq_word (z : Fin {N}) : T{k} z = Tword{k} z := by
+  apply Equiv.ext
+  intro x
+  rw [T{k}_apply, Tword{k}_apply]
+  exact eq_of_beq (List.all_eq_true.mp (tv{k}Word_all z) x
+    (List.mem_finRange x))
+
+set_option maxHeartbeats 819200000 in
+set_option maxRecDepth 1000000 in
+private theorem tv{k}_base_pt :
+    ∀ x : Fin {N}, tv{k}App ({sims["BASE"][k]} : Fin {N}) x = x := by
+  decide +kernel
+
+theorem T{k}_base : T{k} ({sims["BASE"][k]} : Fin {N}) = 1 := by
+  apply Equiv.ext
+  intro x
+  exact tv{k}_base_pt x
+
+/-- Row predicate: the transversal reaches its orbit point. -/
+def tv{k}MapsRow (z : Fin {N}) : Bool :=
+  !inOrb{k} z || (tv{k}App z ({sims["BASE"][k]} : Fin {N}) == z)
+{row_cert(E, "tv" + str(k) + "Maps", ps, 819200000,
+          "Transversal reaches its orbit point")}
+theorem T{k}_maps :
+    ∀ x ∈ orbit{k}Set, T{k} x ({sims["BASE"][k]} : Fin {N}) = x := by
+  intro x hx
+  have h := tv{k}Maps_all x
+  rcases Bool.or_eq_true _ _ |>.mp h with h1 | h2
+  · rw [mem_orbit{k}.mp hx] at h1
+    exact absurd h1 (by decide)
+  · exact eq_of_beq h2
+{"".join(clos_blocks)}
+theorem orbit{k}_closed :
+    ∀ s ∈ sList{k}, ∀ z ∈ orbit{k}Set, s z ∈ orbit{k}Set := by
+  intro s hs z hz
+  have hz0 := mem_orbit{k}.mp hz
+  rw [mem_orbit{k}]
+  simp only [sList{k}, List.mem_cons, List.not_mem_nil,
+    or_false] at hs
+  rcases hs with {bars}
+{clos_cases}
+""")
+    text = f"""{HEADER}import {E.mod}.ChainGens
+
+/-!
+# Chain data for {E.tag}: orbits, paths, transversals
+
+Level-by-level orbit finsets (as bitmasks), strong-generator lists with
+their table dispatch, path tables, and the transversals as flat value
+tables — each certified to agree with its path word, so membership in
+the level subgroup follows from the word.
+-/
+
+namespace Sporadic
+namespace {E.tag}
+
+set_option Elab.async false
+set_option maxRecDepth 1000000
+{"".join(parts)}
+end {E.tag}
+end Sporadic
+"""
+    (E.dir / "ChainData.lean").write_text(text)
+
+
+def gen_chain_sift(E, sims, names):
+    """Sift certificates in pure table form.
+
+    For a Schreier element the identity `(T (s z))⁻¹ * s * T z = P` is
+    checked in the equivalent product-free shape `s (T z x) = T (s z)
+    (P x)`, so the kernel only ever walks flat value tables."""
+    N = E.N
+    gen_lists = {}
+    for k in range(5):
+        lv = []
+        for j in range(k, 5):
+            lv += (E.gen_names() if j == 0 else names[j])
+        gen_lists[k] = lv
+    app_of = {}
+    for k in range(5):
+        for idx, nm in enumerate(gen_lists[k]):
+            if nm in E.gen_names():
+                app_of[(k, idx)] = "e" + str(E.gen_names().index(nm) + 1) + "App"
+            else:
+                app_of[(k, idx)] = nm + "App"
+
+    parts = []
+    mega = []
+    for k in range(5):
+        ng = len(gen_lists[k])
+        for si in range(ng):
+            rows = []
+            for (x, s_i, factors) in sims["sift_data"][k]:
+                if s_i != si:
+                    continue
+                toks = ["(" + str(j) + ", " + str(y) + ")"
+                        for j, y in factors]
+                line = "  | " + str(x) + " => [" + ", ".join(toks) + "]"
+                if len(line) <= 100:
+                    rows.append(line)
+                else:
+                    rows.append(wrap_chain(toks, ",",
+                                           "  | " + str(x) + " => [",
+                                           "      ", tail="]"))
+            rows.append("  | _ => []")
+            parts.append("\nset_option maxRecDepth 1000000 in\n"
+                         "/-- Sift factor table for level " + str(k)
+                         + ", generator " + str(si) + ". -/\ndef siftFac"
+                         + str(k) + "_" + str(si) + " (x : Fin " + str(N)
+                         + ") : List (Nat × Nat) :=\n  match x.val with\n"
+                         + chr(10).join(rows) + "\n")
+            mega.append((k, si))
+
+    disp = []
+    for j in range(5):
+        disp.append("  | " + str(j) + " => tv" + str(j) + "App y x")
+    disp.append("  | _ => x")
+
+    rowdefs = []
+    certs = []
+    for (k, si) in mega:
+        app = app_of[(k, si)]
+        rowdefs.append(
+            "\n/-- Sift row predicate for level " + str(k)
+            + ", generator " + str(si) + ". -/\ndef sift" + str(k)
+            + "_" + str(si) + "Row (z : Fin " + str(N) + ") : Bool :=\n"
+            "  !inOrb" + str(k) + " z ||\n    (List.finRange " + str(N)
+            + ").all fun x =>\n      " + app + " (tv" + str(k)
+            + "App z x) ==\n        tv" + str(k) + "App (" + app
+            + " z) (facApp" + str(k) + "_" + str(si) + " z x)\n")
+        rowdefs[-1] += row_cert(E, "sift" + str(k) + "_" + str(si),
+                                max(2, N // 200), 819200000,
+                                "Sift certificate (level " + str(k)
+                                + ", generator " + str(si) + ")")
+
+    facapps = []
+    for (k, si) in mega:
+        facapps.append(
+            "\n/-- Factor-product application for level " + str(k)
+            + ", generator " + str(si) + ". -/\ndef facApp" + str(k)
+            + "_" + str(si) + " (z x : Fin " + str(N) + ") : Fin "
+            + str(N) + " :=\n  facPerm" + str(k) + "_" + str(si)
+            + " z x\n")
+
+    facperms = []
+    for (k, si) in mega:
+        facperms.append(
+            "\n/-- Factor product as a permutation (level " + str(k)
+            + ", generator " + str(si) + "). -/\ndef facPerm" + str(k)
+            + "_" + str(si) + " (z : Fin " + str(N) + ") : " + E.perm
+            + " :=\n  siftProd (siftFac" + str(k) + "_" + str(si)
+            + " z)\n")
+
+    inorbs = []
+
+    text = f"""{HEADER}import {E.mod}.ChainData
+
+/-!
+# Schreier sift certificates for the {E.tag} chain
+
+Every Schreier element is checked in the product-free shape
+`s (T z x) = T (s z) (P x)`, so each point costs a handful of flat
+table lookups.
+-/
+
+namespace Sporadic
+namespace {E.tag}
+
+set_option Elab.async false
+set_option maxRecDepth 1000000
+{"".join(inorbs)}
+/-- Deep transversal by level index, as a permutation. -/
+def anyT (j : Nat) (y : Nat) : {E.perm} :=
+  let y' : Fin {N} := ⟨y % {N}, Nat.mod_lt _ (by norm_num)⟩
+  match j with
+  | 0 => T0 y'
+  | 1 => T1 y'
+  | 2 => T2 y'
+  | 3 => T3 y'
+  | 4 => T4 y'
+  | _ => 1
+
+/-- Product of a recorded factor list (outermost factor first). -/
+def siftProd (l : List (Nat × Nat)) : {E.perm} :=
+  l.foldr (fun jy p => anyT jy.1 jy.2 * p) 1
+
+/-- Deep transversal application by level index. -/
+def anyTApp (j : Nat) (y : Nat) (x : Fin {N}) : Fin {N} :=
+  let y' : Fin {N} := ⟨y % {N}, Nat.mod_lt _ (by norm_num)⟩
+  match j with
+{chr(10).join(disp).replace("tv" + "0App y x", "tv0App y' x").replace("tv1App y x", "tv1App y' x").replace("tv2App y x", "tv2App y' x").replace("tv3App y x", "tv3App y' x").replace("tv4App y x", "tv4App y' x")}
+{"".join(parts)}{"".join(facperms)}{"".join(facapps)}{"".join(rowdefs)}
+end {E.tag}
+end Sporadic
+"""
+    (E.dir / "ChainSift.lean").write_text(text)
+    return mega
+    return mega
+
+
+def gen_chain_card(E, sims, names):
+    """Chain assembly: Sims lemma per level, orbit-stabilizer
+    induction, exact cardinality."""
+    N = E.N
+    ORDER = E.cfg["order"]
+    BASE = sims["BASE"]
+    sizes = [len(sims["orbits"][k]) for k in range(5)]
+    gen_lists = {}
+    for k in range(5):
+        lv = []
+        for j in range(k, 5):
+            lv += (E.gen_names() if j == 0 else names[j])
+        gen_lists[k] = lv
+    Knm = ["K0", "K1", "K2", "K3", "K4", f"(⊥ : Subgroup {E.perm})"]
+
+    parts = []
+    for k in range(5):
+        gset = ", ".join(gen_lists[k])
+        parts.append(f"""
+/-- The level-{k} chain subgroup. -/
+def K{k} : Subgroup {E.perm} :=
+  Subgroup.closure ({{{gset}}} : Set {E.perm})
+""")
+    for k in range(4):
+        cases = chr(10).join(
+            "  · exact Subgroup.subset_closure (by simp)"
+            for _ in gen_lists[k + 1])
+        bars = " | ".join(["rfl"] * len(gen_lists[k + 1]))
+        parts.append(f"""
+theorem K{k + 1}_le_K{k} : K{k + 1} ≤ K{k} := by
+  rw [K{k + 1}, Subgroup.closure_le]
+  intro g hg
+  simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hg
+  rcases hg with {bars}
+{cases}
+""")
+    for k in range(5):
+        cases = chr(10).join(
+            "  · exact Subgroup.subset_closure (by simp)"
+            for _ in gen_lists[k])
+        bars = " | ".join(["rfl"] * len(gen_lists[k]))
+        parts.append(f"""
+theorem sList{k}_mem : ∀ g ∈ sList{k}, g ∈ K{k} := by
+  intro g hg
+  simp only [sList{k}, List.mem_cons,
+    List.not_mem_nil, or_false] at hg
+  rcases hg with {bars}
+{cases}
+
+theorem T{k}_memK : ∀ x, T{k} x ∈ K{k} := by
+  intro x
+  rw [T{k}_eq_word, Tword{k}]
+  exact SimsChain.foldl_getD_mem K{k} sList{k} sList{k}_mem
+    (pathTab{k} x) 1 K{k}.one_mem
+""")
+    # anyT membership per level (k = 0..3)
+    for k in range(4):
+        arms = []
+        for j in range(k + 1, 5):
+            comp = " |>.trans ".join(
+                [f"K{jj + 1}_le_K{jj}" for jj in range(j - 1, k, -1)])
+            if j == k + 1:
+                arms.append(f"  · exact T{j}_memK _")
+            else:
+                les = ""
+                cur = f"T{j}_memK _"
+                for jj in range(j - 1, k, -1):
+                    cur = f"K{jj + 1}_le_K{jj} ({cur})"
+                arms.append(f"  · exact {cur}")
+        parts.append(f"""
+private theorem anyT_mem{k} :
+    ∀ j y, {k + 1} ≤ j → j ≤ 4 → anyT j y ∈ K{k + 1} := by
+  intro j y h1 h2
+  interval_cases j
+{chr(10).join(arms)}
+""")
+        parts.append(f"""
+private theorem siftProd_mem{k} (l : List (Nat × Nat))
+    (hl : ∀ p ∈ l, {k + 1} ≤ p.1 ∧ p.1 ≤ 4) :
+    siftProd l ∈ K{k + 1} := by
+  induction l with
+  | nil =>
+      simp only [siftProd, List.foldr_nil]
+      exact K{k + 1}.one_mem
+  | cons a rest ih =>
+      have ha := anyT_mem{k} a.1 a.2 (hl a (by simp)).1
+        (hl a (by simp)).2
+      have hr := ih (fun q hq => hl q (List.mem_cons_of_mem a hq))
+      simp only [siftProd, List.foldr_cons] at hr ⊢
+      exact K{k + 1}.mul_mem ha hr
+""")
+    # level 4: factors are empty
+    ng4 = len(gen_lists[4])
+    empty4 = chr(10).join(f"""
+set_option maxRecDepth 1000000 in
+private theorem fac4_{i}_empty : ∀ z : Fin {N}, siftFac4_{i} z = [] := by
+  decide
+""" for i in range(ng4))
+    parts.append(empty4)
+
+    # facLevels + sift_sound per level/generator
+    for k in range(5):
+        ng = len(gen_lists[k])
+        for i in range(ng):
+            nm = gen_lists[k][i]
+            if k < 4:
+                parts.append(f"""
+set_option maxRecDepth 1000000 in
+private theorem facLv{k}_{i} :
+    ∀ z : Fin {N}, ∀ p ∈ siftFac{k}_{i} z,
+      {k + 1} ≤ p.1 ∧ p.1 ≤ 4 := by
+  decide
+""")
+                prodmem = (f"siftProd_mem{k} _ (facLv{k}_{i} z)")
+            else:
+                prodmem = None
+            appnm = ("e" + str(E.gen_names().index(nm) + 1) + "App"
+                     if nm in E.gen_names() else nm + "App")
+            if k < 4:
+                memline = ("  exact siftProd_mem" + str(k)
+                           + " _ (facLv" + str(k) + "_" + str(i) + " z)")
+            else:
+                memline = ("  rw [facPerm4_" + str(i) + ", fac4_"
+                           + str(i) + "_empty z]\n"
+                           "  exact Subgroup.mem_bot.mpr rfl")
+            parts.append(f"""
+private theorem siftPt{k}_{i} :
+    ∀ z : Fin {N}, inOrb{k} z = true → ∀ x : Fin {N},
+      {appnm} (tv{k}App z x) =
+        tv{k}App ({appnm} z) (facApp{k}_{i} z x) := by
+  intro z hz x
+  have h := sift{k}_{i}_all z
+  rcases Bool.or_eq_true _ _ |>.mp h with h1 | h2
+  · rw [hz] at h1
+    exact absurd h1 (by decide)
+  · exact eq_of_beq (List.all_eq_true.mp h2 x (List.mem_finRange x))
+
+private theorem sift_sound{k}_{i} :
+    ∀ z ∈ orbit{k}Set,
+      (T{k} (({nm} : {E.perm}) z))⁻¹ * {nm} * T{k} z ∈ {Knm[k + 1]} := by
+  intro z hz
+  have hz0 := mem_orbit{k}.mp hz
+  have heq : (T{k} (({nm} : {E.perm}) z))⁻¹ * {nm} * T{k} z =
+      facPerm{k}_{i} z := by
+    apply Equiv.ext
+    intro x
+    have hp := siftPt{k}_{i} z hz0 x
+    change (T{k} (({nm} : {E.perm}) z))⁻¹
+      (({nm} : {E.perm}) (T{k} z x)) = facApp{k}_{i} z x
+    change tv{k}InvApp ({appnm} z) ({appnm} (tv{k}App z x)) =
+      facApp{k}_{i} z x
+    rw [hp]
+    exact tv{k}_left _ _
+  rw [heq]
+{memline}
+""")
+
+    # hO / hSch / fixes / stabilizer bridge / card per level
+    for k in range(4, -1, -1):
+        glist = gen_lists[k]
+        ng = len(glist)
+        gsetlit = "{" + ", ".join(glist) + "}"
+        bars = " | ".join(["rfl"] * ng)
+        ho_cases = chr(10).join(
+            f"  · exact orbit{k}_closed {glist[i]}"
+            f" (by simp [sList{k}]) z hz"
+            for i in range(ng))
+        sch_cases = chr(10).join(
+            f"  · exact sift_sound{k}_{i} z hz"
+            for i in range(ng))
+        parts.append(f"""
+private theorem hO{k} :
+    ∀ s ∈ ({gsetlit} : Set {E.perm}), ∀ z ∈ orbit{k}Set,
+      s • z ∈ orbit{k}Set := by
+  intro s hs z hz
+  simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hs
+  simp only [Equiv.Perm.smul_def]
+  rcases hs with {bars}
+{ho_cases}
+
+private theorem hSch{k} :
+    ∀ s ∈ ({gsetlit} : Set {E.perm}), ∀ z ∈ orbit{k}Set,
+      (T{k} (s • z))⁻¹ * s * T{k} z ∈ {Knm[k + 1]} := by
+  intro s hs z hz
+  simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hs
+  simp only [Equiv.Perm.smul_def]
+  rcases hs with {bars}
+{sch_cases}
+""")
+    # fixes of K_{k+1} members at b_k
+    for k in range(4):
+        glist = gen_lists[k + 1]
+        bars = " | ".join(["rfl"] * len(glist))
+        gen_fix = chr(10).join(
+            f"    · exact {nm}_fixes.{'1' if k == 0 else ''}"
+            if False else
+            f"    · exact fixpick_{k}_{i}"
+            for i, nm in enumerate(glist))
+        # per-gen fix extraction lemmas
+        for i, nm in enumerate(glist):
+            # nm has level j >= k+1 so its fixes cover BASE[:j] ∋ BASE[k]
+            j = None
+            for jj in range(1, 5):
+                if nm in names[jj]:
+                    j = jj
+            proj = ""
+            if j == 1:
+                access = f"{nm}_fixes" if k == 0 else None
+            # generic: fixes is a k-fold conjunction over BASE[:j];
+            # component index k (0-based) needs .1/.2 chains
+            chainproj = "".join([".2"] * k) + (".1" if k < j - 1 else "")
+            parts.append(f"""
+private theorem fixpick_{k}_{i} :
+    ({nm} : {E.perm}) ({BASE[k]} : Fin {N}) = {BASE[k]} :=
+  {nm}_fixes{chainproj}
+""")
+        parts.append(f"""
+private theorem K{k + 1}_fix_b{k} :
+    ∀ g ∈ K{k + 1}, (g : {E.perm}) ({BASE[k]} : Fin {N}) = {BASE[k]} := by
+  intro g hg
+  refine Subgroup.closure_induction
+    (p := fun x _ => (x : {E.perm}) ({BASE[k]} : Fin {N}) = {BASE[k]})
+    ?_ ?_ ?_ ?_ hg
+  · intro x hx
+    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hx
+    rcases hx with {bars}
+{gen_fix}
+  · rfl
+  · intro x y _ _ hx hy
+    simp [Equiv.Perm.mul_apply, hy, hx]
+  · intro x _ hx
+    have := congrArg (x⁻¹ : {E.perm}) hx
+    simpa using this.symm
+""")
+    bars_all = " | ".join(["rfl"] * len(gen_lists[0]))
+    cases_mem_all = chr(10).join(
+        "    \u00b7 exact " + gm + "_mem" for gm in gen_lists[0])
+    bars_letters = " | ".join(["rfl"] * E.ngens)
+    cases_sub_letters = chr(10).join(
+        "    \u00b7 exact Subgroup.subset_closure (by simp)"
+        for _ in range(E.ngens))
+
+    # orbit equality, stabilizer bridge, card chain
+    for k in range(5):
+        parts.append(f"""
+/-- The subgroup type of level {k}. -/
+abbrev K{k}T : Type := K{k}
+
+noncomputable instance : Fintype K{k}T := by
+  classical
+  infer_instance
+
+theorem orbit_eq{k} :
+    MulAction.orbit K{k}T ({BASE[k]} : Fin {N}) = ↑orbit{k}Set := by
+  ext x
+  constructor
+  · rintro ⟨g, rfl⟩
+    have h := SimsChain.smul_mem_orbitSet (K := {Knm[k + 1]})
+      hO{k} hSch{k} g.2 (z := ({BASE[k]} : Fin {N})) (by decide)
+    simpa [Subgroup.smul_def] using h
+  · intro hx
+    refine ⟨⟨T{k} x, T{k}_memK x⟩, ?_⟩
+    have := T{k}_maps x (Finset.mem_coe.mp hx)
+    simpa [Subgroup.smul_def, Equiv.Perm.smul_def] using this
+
+theorem orbit_ncard{k} :
+    (MulAction.orbit K{k}T ({BASE[k]} : Fin {N})).ncard =
+      {sizes[k]} := by
+  rw [orbit_eq{k}, Set.ncard_coe_finset]
+  decide
+""")
+    for k in range(4):
+        parts.append(f"""
+/-- The stabilizer at level {k} is the next chain subgroup. -/
+noncomputable def stabEquiv{k} :
+    MulAction.stabilizer K{k}T ({BASE[k]} : Fin {N}) ≃ K{k + 1}T where
+  toFun g :=
+    ⟨g.1.1, SimsChain.mem_of_fixes_base (K := K{k + 1})
+      hO{k} hSch{k} (by decide) T{k}_base g.1.2
+      (by
+        have := MulAction.mem_stabilizer_iff.mp g.2
+        simpa [Subgroup.smul_def] using this)⟩
+  invFun g :=
+    ⟨⟨g.1, K{k + 1}_le_K{k} g.2⟩, by
+      rw [MulAction.mem_stabilizer_iff]
+      have := K{k + 1}_fix_b{k} g.1 g.2
+      simpa [Subgroup.smul_def, Equiv.Perm.smul_def] using this⟩
+  left_inv g := by
+    apply Subtype.ext
+    apply Subtype.ext
+    rfl
+  right_inv g := by
+    apply Subtype.ext
+    rfl
+
+theorem card_level{k} :
+    Nat.card K{k}T = {sizes[k]} * Nat.card K{k + 1}T := by
+  classical
+  rw [Nat.card_eq_fintype_card,
+    ← MulAction.card_orbit_mul_card_stabilizer_eq_card_group K{k}T
+      ({BASE[k]} : Fin {N})]
+  rw [Set.fintypeCard_eq_ncard, orbit_ncard{k}]
+  rw [← Nat.card_eq_fintype_card
+    (α := MulAction.stabilizer K{k}T ({BASE[k]} : Fin {N}))]
+  rw [Nat.card_congr stabEquiv{k}]
+""")
+    # level 4: stabilizer trivial
+    parts.append(f"""
+/-- The level-4 stabilizer is trivial. -/
+theorem stab4_card :
+    Nat.card
+      (MulAction.stabilizer K4T ({BASE[4]} : Fin {N})) = 1 := by
+  classical
+  rw [Nat.card_eq_one_iff_unique.symm] at *
+  · sorry
+""")
+    parts.pop()  # replace the sorry approach with a subsingleton one
+    parts.append(f"""
+theorem stab4_subsingleton :
+    ∀ g h : MulAction.stabilizer K4T ({BASE[4]} : Fin {N}), g = h := by
+  intro g h
+  have hg := SimsChain.mem_of_fixes_base
+    (K := (⊥ : Subgroup {E.perm})) hO4 hSch4 (by decide) T4_base
+    g.1.2 (by
+      have := MulAction.mem_stabilizer_iff.mp g.2
+      simpa [Subgroup.smul_def] using this)
+  have hh := SimsChain.mem_of_fixes_base
+    (K := (⊥ : Subgroup {E.perm})) hO4 hSch4 (by decide) T4_base
+    h.1.2 (by
+      have := MulAction.mem_stabilizer_iff.mp h.2
+      simpa [Subgroup.smul_def] using this)
+  rw [Subgroup.mem_bot] at hg hh
+  apply Subtype.ext
+  apply Subtype.ext
+  rw [hg, hh]
+
+theorem card_level4 : Nat.card K4T = {sizes[4]} := by
+  classical
+  rw [Nat.card_eq_fintype_card,
+    ← MulAction.card_orbit_mul_card_stabilizer_eq_card_group K4T
+      ({BASE[4]} : Fin {N})]
+  rw [Set.fintypeCard_eq_ncard, orbit_ncard4]
+  have h1 : Fintype.card
+      (MulAction.stabilizer K4T ({BASE[4]} : Fin {N})) = 1 := by
+    rw [Fintype.card_eq_one_iff]
+    exact ⟨⟨1, by
+      rw [MulAction.mem_stabilizer_iff]
+      rfl⟩, fun g => (stab4_subsingleton g _)⟩
+  rw [h1]
+
+/-- The chain closure is the full subgroup. -/
+theorem K0_eq : K0 = {E.tag}Subgroup := by
+  apply le_antisymm
+  · rw [K0, Subgroup.closure_le]
+    intro g hg
+    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hg
+    rcases hg with {bars_all}
+{cases_mem_all}
+  · rw [{E.tag}Subgroup, Subgroup.closure_le]
+    intro g hg
+    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hg
+    rcases hg with {bars_letters}
+{cases_sub_letters}
+
+/-- The certified cardinality of the layer. -/
+theorem card_eq : Nat.card {E.tag}Subgroup = {ORDER} := by
+  have h : Nat.card K0T = {ORDER} := by
+    rw [card_level0, card_level1, card_level2, card_level3,
+      card_level4]
+  rw [← K0_eq]
+  exact h
+""")
+
+    text = f"""{HEADER}import {E.mod}.ChainSift
+import Mathlib.Tactic.IntervalCases
+
+/-!
+# The certified chain cardinality of {E.tag}
+
+Level subgroups, transversal membership, sift soundness, and the
+orbit-stabilizer induction:
+`|{E.tag}| = {" * ".join(str(x) for x in sizes)} = {ORDER}`.
+-/
+
+set_option maxRecDepth 1000000
+
+namespace Sporadic
+namespace {E.tag}
+
+set_option Elab.async false
+{"".join(parts)}
+end {E.tag}
+end Sporadic
+"""
+    (E.dir / "ChainCard.lean").write_text(text)
+
+
 def main():
     n = int(sys.argv[1])
     d = build_data(n)
@@ -2916,9 +4070,17 @@ def main():
     gen_graph(E)
     gen_transitivity(E)
     gen_transvections(E)
-    gen_cardinality(E)
-    gen_autbound(E)
-    gen_sign(E)
+    if n >= 6:
+        sims = load_sims(n)
+        names = gen_chain_gens(E, sims)
+        gen_chain_data(E, sims, names)
+        gen_chain_sift(E, sims, names)
+        gen_chain_card(E, sims, names)
+        print(f"wrote chain modules (gens/data/sift/card) for {E.tag}")
+    else:
+        gen_cardinality(E)
+        gen_autbound(E)
+        gen_sign(E)
     gen_simplicity(E)
     gen_statement(E)
     gen_scripts(E)
