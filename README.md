@@ -36,6 +36,7 @@ recorded.
 | Groups of Lie type | `PSU(4,3)` | `Sporadic.simple_U43`, order `3265920` (`Sporadic.card_U43`); fully verified 2026-07-26 (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Sporadic groups | `Suz` | `Sporadic.simple_Suz`, order `448345497600` (`Sporadic.card_Suz`); fully verified 2026-07-28 via `scripts/check_suz.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Groups of Lie type | `G2(4)` | `Sporadic.simple_G24`, order `251596800` (`Sporadic.card_G24`); fully verified 2026-07-28 via `scripts/check_g24.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
+| Sporadic groups | `Co2` | `Sporadic.simple_Co2`, order `42305421312000` (`Sporadic.card_Co2`); fully verified 2026-08-01 — certificate layer (640 bins) checked 16-way on a 16-vCPU/128 GiB EC2 host because one sift certificate peaks near 16 GiB of kernel memory, then the axiom audit was replayed locally against the retrieved oleans (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 
 ```lean
 import FiniteSimpleGroups

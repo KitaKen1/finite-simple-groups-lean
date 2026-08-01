@@ -243,5 +243,37 @@ theorem foldl_perm_apply {α : Type*} (gens : List (Equiv.Perm α)) :
       rw [List.foldl_cons, List.foldl_cons, ih]
       rfl
 
+/-- A path fold and the reversed fold with inverse tables cancel: this is
+what makes a path transversal a permutation with no stored table. -/
+theorem foldl_table_inv {α : Type*} (f g : ℕ → α → α)
+    (h : ∀ i y, g i (f i y) = y) :
+    ∀ (idx : List ℕ) (x : α),
+      idx.reverse.foldl (fun y i => g i y) (idx.foldl (fun y i => f i y) x)
+        = x := by
+  intro idx
+  induction idx with
+  | nil => intro x; simp
+  | cons a rest ih =>
+      intro x
+      simp only [List.reverse_cons, List.foldl_append, List.foldl_cons,
+        List.foldl_nil]
+      rw [ih (f a x), h a x]
+
+/-- The mirror statement, for the other composition order. -/
+theorem foldl_table_inv' {α : Type*} (f g : ℕ → α → α)
+    (h : ∀ i y, f i (g i y) = y) :
+    ∀ (idx : List ℕ) (x : α),
+      idx.foldl (fun y i => f i y) (idx.reverse.foldl (fun y i => g i y) x)
+        = x := by
+  intro idx
+  induction idx with
+  | nil => intro x; simp
+  | cons a rest ih =>
+      intro x
+      simp only [List.reverse_cons, List.foldl_append, List.foldl_cons,
+        List.foldl_nil]
+      rw [h a]
+      exact ih x
+
 end SimsChain
 end Sporadic
