@@ -17,6 +17,7 @@ import FiniteSimpleGroups.Sporadic.J1
 import FiniteSimpleGroups.Sporadic.McL
 import FiniteSimpleGroups.Sporadic.Co3
 import FiniteSimpleGroups.Sporadic.Co2
+import FiniteSimpleGroups.Sporadic.Fi22
 
 /-!
 # Finite simple groups
@@ -24,8 +25,8 @@ import FiniteSimpleGroups.Sporadic.Co2
 This library collects Lean/mathlib formalizations of concrete finite simple
 groups.  It includes Mathieu's sporadic groups `M11`, `M12`, `M22`, `M23`,
 `M24`, the Higman-Sims group `HS`, the Janko groups `J2` and `J1`, the
-McLaughlin group `McL`, and Conway's groups `Co3` and `Co2` (each with
-order and simplicity statements),
+McLaughlin group `McL`, Conway's groups `Co3` and `Co2`, and the Fischer group `Fi22`
+(each with order and simplicity statements),
 together with the certificate-driven copies of `PSL(3,4)`, `PSU(3,3)`,
 `PSL(2,11)`, and `PSU(4,3)` used as the point stabilizers of `M22`, `J2`,
 `J1`, and `McL`.  The refactored J1 sources are awaiting the full clean
