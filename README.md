@@ -38,6 +38,8 @@ recorded.
 | Groups of Lie type | `G2(4)` | `Sporadic.simple_G24`, order `251596800` (`Sporadic.card_G24`); fully verified 2026-07-28 via `scripts/check_g24.sh` (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Sporadic groups | `Fi22` | `Sporadic.simple_Fi22`, order `64561751654400` (`Sporadic.card_Fi22`); fully verified 2026-08-02 — the 3510-point 3-transposition representation was built from scratch (U6(2) hermitian geometry plus a signed double cover, see `scripts/fi22_notes.md`); certificate layer (2160 bins) checked across two 16-vCPU/128 GiB EC2 hosts, axiom audit replayed locally (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 | Sporadic groups | `Co2` | `Sporadic.simple_Co2`, order `42305421312000` (`Sporadic.card_Co2`); fully verified 2026-08-01 — certificate layer (640 bins) checked 16-way on a 16-vCPU/128 GiB EC2 host because one sift certificate peaks near 16 GiB of kernel memory, then the axiom audit was replayed locally against the retrieved oleans (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
+| Sporadic groups | `He` | `Sporadic.simple_He`, order `4030387200` (`Sporadic.card_He`); fully verified 2026-08-03 via `scripts/check_he.sh` — the first group here bootstrapped by Todd-Coxeter coset enumeration from its 7-relator presentation alone (2058 points, see `scripts/he_notes.md`), and the first whose point stabilizer is not simple (`S4(4):2`, handled through its index-2 subgroup `Sp(4,4)`); certificate layer (381 bins, plus 8 for the `Sp(4,4)` layer) checked from a fresh checkout on a 16-vCPU/128 GiB EC2 host, axiom audit replayed locally (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
+| Groups of Lie type | `Sp(4,4)` | `Sporadic.simple_S44`, order `979200` (`Sporadic.card_S44`); the simple index-2 layer of the `S4(4):2` point stabilizer of `He`, verified 2026-08-03 alongside it (axioms: `propext`, `Classical.choice`, `Quot.sound` only) |
 
 ```lean
 import FiniteSimpleGroups
@@ -62,6 +64,10 @@ import FiniteSimpleGroups
 #check Sporadic.simple_J1
 #check Sporadic.card_L211
 #check Sporadic.simple_L211
+#check Sporadic.card_He
+#check Sporadic.simple_He
+#check Sporadic.card_S44
+#check Sporadic.simple_S44
 ```
 
 The verification policy for all twenty public theorems permits only
@@ -263,6 +269,16 @@ sequential driver:
 bash scripts/check_mcl.sh
 ```
 
+The He target has its own driver, which also scans for proof escape
+hatches and runs the axiom audit. Its certificate bins are Fi22-class in
+memory (one 1M-lookup bin peaks near 16 GiB of kernel memory), so a
+24 GiB development host cannot check this layer; it was run on a
+16-vCPU/128 GiB host:
+
+```bash
+bash scripts/check_he.sh
+```
+
 Minimal public API and axiom-dependency check:
 
 ```lean
@@ -278,6 +294,8 @@ import FiniteSimpleGroups
 #print axioms Sporadic.simple_U33
 #print axioms Sporadic.simple_J1
 #print axioms Sporadic.simple_L211
+#print axioms Sporadic.simple_He
+#print axioms Sporadic.simple_S44
 ```
 
 ## Layout
@@ -302,6 +320,8 @@ FiniteSimpleGroups/Sporadic/J1.lean
 FiniteSimpleGroups/Sporadic/J1/           (includes the PSL(2,11) layer in L211/)
 FiniteSimpleGroups/Sporadic/McL.lean
 FiniteSimpleGroups/Sporadic/McL/          (includes the PSU(4,3) layer in U43/)
+FiniteSimpleGroups/Sporadic/He.lean
+FiniteSimpleGroups/Sporadic/He/           (includes the Sp(4,4) layer in the S0* modules)
 FiniteSimpleGroupsLean4Web/               (standalone single-file versions)
 scripts/build_m23.py                      (M23 certificate generator)
 scripts/build_m24.py                      (M24 certificate generator)
@@ -312,6 +332,9 @@ scripts/build_l211.py                     (PSL(2,11) certificate generator)
 scripts/build_j1.py                       (J1 certificate generator)
 scripts/build_u43.py                      (U4(3) certificate generator)
 scripts/build_mcl.py                      (McL certificate generator)
+scripts/he_coset_enum.py                  (He: Todd-Coxeter from the presentation)
+scripts/build_he.py                       (He certificate generator)
+scripts/build_he_s0.py                    (Sp(4,4) layer certificate generator)
 scripts/build_lean4web.py                 (Lean4Web single-file assembler)
 lakefile.lean
 lake-manifest.json
@@ -360,6 +383,6 @@ is `lake build`.)
 ## AI Usage Disclosure
 
 * `M11`: developed with assistance from OpenAI Codex (GPT-5.5, xhigh reasoning) and ChatGPT 5.5 Pro.
-* `M12`, `M22`, `M23`, `M24`, `HS`, `J2`, `J1`, `McL`, `PSL(3,4)`, `PSU(3,3)`, `PSL(2,11)`, and `PSU(4,3)`: developed with assistance from Claude Code (Fable 5, 1M context, high reasoning).
+* `M12`, `M22`, `M23`, `M24`, `HS`, `J2`, `J1`, `McL`, `He`, `PSL(3,4)`, `PSU(3,3)`, `PSL(2,11)`, `PSU(4,3)`, and `Sp(4,4)`: developed with assistance from Claude Code (Fable 5, 1M context, high reasoning).
 * The J1 memory-sharding, sequential verification driver, and trust-audit
   refactor were developed with OpenAI Codex.
